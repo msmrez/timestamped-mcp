@@ -2,7 +2,7 @@
 
 An MCP server that gives AI agents **independent, verifiable receipts** for what they saw, did and agreed to.
 
-When an agent reads a page, accepts a quote or produces a document, the record usually ends up in logs that the operator controls and can edit. This server lets the agent anchor that record with [Timestamped.io](https://timestamped.io) as a public blockchain transaction. Anyone can verify it later without trusting you, the agent's operator, or us.
+When an agent reads a page, accepts a quote or produces a document, the record usually ends up in logs that the operator controls and can edit. This server lets the agent anchor that record with [Timestamped.io](https://timestamped.io) as a public blockchain transaction. The operator can't quietly edit or backdate a transaction after the fact, and anyone can check it on the public chain.
 
 ## Tools
 
@@ -12,9 +12,9 @@ When an agent reads a page, accepts a quote or produces a document, the record u
 | `stamp_url` | Record what a web page shows right now (full-page screenshot plus text, hashed and anchored). Call it before accepting terms, prices or offers. | yes |
 | `check_url_changed` | Re-fetch a stamped page and report whether it still matches. | no |
 | `verify_stamp` | Check that data was timestamped in a given transaction. Private stamps also need the `proof_blob`. | no |
-| `get_proof` | Fetch the raw transaction and Merkle proof, or a URL stamp's proof package. Also resumes a stamp that came back `pending`. | no (except private URL records) |
+| `get_proof` | Fetch the raw transaction and Merkle proof of a hash stamp (by `txid` or `record_id`), or a URL stamp's proof package (by `url_record_id`). Also resumes a stamp that came back `pending`. | no (except private URL records) |
 
-**Waiting for results.** Stamping and page checks wait for the result inside the call, for up to 50 seconds. That keeps them under the 60-second request timeout most MCP clients use. If the result isn't ready by then, the tool returns `status: "pending"` together with the exact tool call that resumes it.
+**Waiting for results.** Stamping and page checks wait for the result inside the call, for up to 45 seconds in total, request time included. That keeps them under the 60-second request timeout most MCP clients use. If the result isn't ready by then, the tool returns `status: "pending"` together with the exact tool call that resumes it.
 
 ### Privacy, in plain terms
 
@@ -29,14 +29,18 @@ When an agent reads a page, accepts a quote or produces a document, the record u
 
 ### Verification today
 
-`verify_stamp` asks the Timestamped API, which checks the transaction on-chain.
+`verify_stamp` asks the Timestamped API. How far the check goes depends on the stamp:
+- **Private stamps:** the server checks the `proof_blob` against the transaction on-chain.
+- **Public stamps:** it compares your hash with its own record of that transaction.
 
-`get_proof` returns the raw transaction and Merkle proof, so you can also check a stamp yourself against any BSV block-header source. An open-source offline verifier is planned.
+To check without trusting our server, use `get_proof`. It returns the raw transaction and Merkle proof, which you can check yourself against any BSV block-header source. An open-source offline verifier is planned.
 
 ## Setup
 
 1. Create an API key at <https://timestamped.io/settings/api-keys>. You only need it for stamping; verifying works without one.
 2. Add the server to your client using one of the configs below.
+
+Until the package is published on npm, build it locally (`npm install && npm run build`). Then, in the configs below, replace `npx -y timestamped-mcp` with `node /path/to/timestamped-mcp/dist/index.js`.
 
 ### Claude Code
 

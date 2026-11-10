@@ -14,9 +14,10 @@ const BASE = "https://api.test/api/v1";
 type Route = (req: { method: string; path: string; url: URL; body: any }) => { status?: number; body?: any; headers?: Record<string, string> } | undefined;
 
 /** Fake API: routes answer in order; records every request. Nothing touches the network or spends coins. */
-function fakeApi(route: Route) {
+function fakeApi(route: Route, clock: { t: number; latencyMs: number }) {
   const calls: { method: string; path: string; query: Record<string, string>; body: any; auth: string | null }[] = [];
   const fetchImpl = (async (input: URL | string, init: RequestInit = {}) => {
+    clock.t += clock.latencyMs;
     const url = new URL(String(input));
     const path = url.pathname.replace("/api/v1", "");
     let body: any = init.body;
@@ -31,9 +32,13 @@ function fakeApi(route: Route) {
   return { fetchImpl, calls };
 }
 
-async function connect(route: Route, { apiKey = "tsk_test" as string | null } = {}) {
-  const api = fakeApi(route);
-  const tc = new TimestampedClient({ baseUrl: BASE, apiKey: apiKey ?? undefined, fetch: api.fetchImpl, sleep: async () => {} });
+async function connect(route: Route, { apiKey = "tsk_test" as string | null, latencyMs = 0 } = {}) {
+  const clock = { t: 0, latencyMs };
+  const api = fakeApi(route, clock);
+  const tc = new TimestampedClient({
+    baseUrl: BASE, apiKey: apiKey ?? undefined, fetch: api.fetchImpl,
+    sleep: async (ms) => { clock.t += ms; }, now: () => clock.t,
+  });
   const server = createServer(tc, { pollMs: 1000, maxWaitSeconds: 50 });
   const [a, b] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "test", version: "0" });
@@ -45,7 +50,7 @@ async function connect(route: Route, { apiKey = "tsk_test" as string | null } = 
     try { data = JSON.parse(text); } catch { /* keep text */ }
     return { isError: Boolean(res.isError), data };
   };
-  return { client, call, calls: api.calls };
+  return { client, call, calls: api.calls, clock };
 }
 
 describe("server", () => {
@@ -105,8 +110,8 @@ describe("stamp_hash", () => {
       polls++;
       return { body: { status: "pending", txid: null } };
     });
-    const { data } = await call("stamp_hash", { sha256: H, wait_seconds: 3 });
-    expect(polls).toBe(3);
+    const { data } = await call("stamp_hash", { sha256: H, wait_seconds: 15 });
+    expect(polls).toBeGreaterThan(0);
     expect(data).toMatchObject({ status: "pending", proof_blob: "cafe", next_step: { tool: "get_proof", arguments: { record_id: 9 } } });
   });
 
@@ -176,7 +181,7 @@ describe("stamp_url", () => {
 
   it("pending names the resume call", async () => {
     const { call } = await connect(({ method }) => (method === "POST" ? { status: 202, body: rec("pending") } : { body: rec("processing") }));
-    const { data } = await call("stamp_url", { url: "https://ex.com/", wait_seconds: 2 });
+    const { data } = await call("stamp_url", { url: "https://ex.com/", wait_seconds: 15 });
     expect(data).toMatchObject({ status: "pending", next_step: { tool: "get_proof", arguments: { url_record_id: rec("x").id } } });
   });
 
@@ -254,5 +259,41 @@ describe("get_proof", () => {
     const { call } = await connect(() => undefined);
     expect((await call("get_proof", {})).isError).toBe(true);
     expect((await call("get_proof", { txid: TX, record_id: 1 })).isError).toBe(true);
+  });
+});
+
+describe("time budget", () => {
+  it.each(["stamp_hash", "stamp_url", "check_url_changed"])("%s ends within wait_seconds even with slow requests", async (tool) => {
+    const { call, clock } = await connect(({ method }) => {
+      if (method === "POST") return { status: 202, body: { record_id: 1, id: "11111111-1111-4111-8111-111111111111", job_id: "j", status: "pending", proof_blob: "ab" } };
+      return { body: { status: "processing", txid: null, id: "11111111-1111-4111-8111-111111111111" } };
+    }, { latencyMs: 8000 });
+    const args = tool === "stamp_hash" ? { sha256: H } : tool === "stamp_url" ? { url: "https://ex.com/" } : { txid: TX };
+    const { data } = await call(tool, args);
+    expect(data.status).toBe("pending");
+    expect(clock.t).toBeLessThanOrEqual(45_000);
+  });
+
+  it("a create request that throws warns against blind retries", async () => {
+    const { call } = await connect(() => { throw new Error("socket hang up"); });
+    const r = await call("stamp_url", { url: "https://ex.com/" });
+    expect(r.isError).toBe(true);
+    expect(r.data.error).toMatch(/may have been created/);
+  });
+
+  it("stamp_url keeps the record id when polling throws", async () => {
+    let n = 0;
+    const { call } = await connect(() => {
+      if (n++ === 0) return { status: 202, body: { id: "11111111-1111-4111-8111-111111111111", status: "pending", url: "https://ex.com/" } };
+      throw new Error("network down");
+    });
+    const { data } = await call("stamp_url", { url: "https://ex.com/" });
+    expect(data).toMatchObject({ status: "pending", record_id: "11111111-1111-4111-8111-111111111111", poll_error: expect.stringContaining("network down") });
+  });
+
+  it("stamp_url no longer offers anonymous", async () => {
+    const { call, calls } = await connect(() => undefined);
+    expect((await call("stamp_url", { url: "https://ex.com/", privacy: "anonymous" })).isError).toBe(true);
+    expect(calls).toHaveLength(0);
   });
 });

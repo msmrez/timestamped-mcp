@@ -5,6 +5,7 @@ export interface ClientConfig {
   apiKey?: string;
   fetch?: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
   userAgent?: string;
 }
 
@@ -18,6 +19,7 @@ export interface RequestOptions {
   json?: unknown;
   form?: Record<string, string>;
   query?: Record<string, string | undefined>;
+  timeoutMs?: number;
 }
 
 export class TimestampedClient {
@@ -27,6 +29,7 @@ export class TimestampedClient {
   private readonly fetchImpl: typeof fetch;
   private readonly userAgent: string;
   readonly sleep: (ms: number) => Promise<void>;
+  readonly now: () => number;
 
   constructor(cfg: ClientConfig) {
     this.baseUrl = cfg.baseUrl.replace(/\/+$/, "");
@@ -34,6 +37,7 @@ export class TimestampedClient {
     this.hasKey = Boolean(this.apiKey);
     this.fetchImpl = cfg.fetch ?? fetch;
     this.sleep = cfg.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+    this.now = cfg.now ?? Date.now;
     this.userAgent = cfg.userAgent ?? "timestamped-mcp";
   }
 
@@ -57,7 +61,7 @@ export class TimestampedClient {
       body = fd;
     }
 
-    const res = await this.fetchImpl(url, { method, headers, body, signal: AbortSignal.timeout(20_000) });
+    const res = await this.fetchImpl(url, { method, headers, body, signal: AbortSignal.timeout(opts.timeoutMs ?? 10_000) });
     const text = await res.text();
     let parsed: any = text;
     try {

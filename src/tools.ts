@@ -41,30 +41,55 @@ export async function sha256File(path: string): Promise<string> {
   return h.digest("hex");
 }
 
-/** Poll `get` until `done` or the wait budget runs out. Returns the last response. */
+const GET_TIMEOUT_MS = 10_000;
+const CREATE_TIMEOUT_MS = 30_000;
+
+/**
+ * Poll `get` until `done`, an error status, or the wall-clock `deadline` (which the
+ * caller starts before its create request). Never throws: a network error ends the
+ * wait and is returned, so the caller can still hand back the record/job id.
+ */
 async function poll(
   client: TimestampedClient,
   get: () => Promise<ApiResponse>,
   done: (r: ApiResponse) => boolean,
-  waitSeconds: number,
+  deadline: number,
   pollMs: number,
-): Promise<{ last: ApiResponse | null; finished: boolean }> {
-  const attempts = Math.floor((waitSeconds * 1000) / pollMs);
+): Promise<{ last: ApiResponse | null; error: string | null }> {
   let last: ApiResponse | null = null;
-  for (let i = 0; i < attempts; i++) {
+  // Leave room for one more GET so the whole call ends by the deadline.
+  while (client.now() + pollMs + GET_TIMEOUT_MS <= deadline) {
     await client.sleep(pollMs);
-    last = await get();
-    if (last.status !== 200 || done(last)) return { last, finished: true };
+    try {
+      last = await get();
+    } catch (e) {
+      return { last, error: `polling failed: ${(e as Error).message}` };
+    }
+    if (last.status !== 200 || done(last)) break;
   }
-  return { last, finished: false };
+  return { last, error: null };
+}
+
+/** A create request that throws may still have created (and paid for) the stamp. */
+async function create(client: TimestampedClient, path: string, opts: { json?: unknown; form?: Record<string, string> }) {
+  try {
+    return { res: await client.request("POST", path, { ...opts, timeoutMs: CREATE_TIMEOUT_MS }), error: null };
+  } catch (e) {
+    return {
+      res: null,
+      error: fail(`Request failed (${(e as Error).message}). The stamp may have been created anyway: ` +
+        "check the account history on timestamped.io before retrying, to avoid paying twice."),
+    };
+  }
 }
 
 export function registerTools(server: McpServer, client: TimestampedClient, opts: ToolOptions = {}): void {
   const pollMs = opts.pollMs ?? 2000;
-  const maxWait = opts.maxWaitSeconds ?? 50;
+  // Whole-call budget, create request included; MCP clients time out at 60 s by default.
+  const maxWait = opts.maxWaitSeconds ?? 45;
   const waitArg = (dflt: number) =>
     z.number().int().min(0).max(maxWait).default(Math.min(dflt, maxWait))
-      .describe(`Seconds to wait for the result inside this call (max ${maxWait}). On timeout you get status "pending" and the exact call to resume.`);
+      .describe(`Total seconds this call may take, request included (max ${maxWait}). On timeout you get status "pending" and the exact call to resume.`);
   const needKey = () => (client.hasKey ? null : fail("TIMESTAMPED_API_KEY is not set. Stamping needs an API key; verifying does not."));
 
   // ---------------------------------------------------------------- stamp_hash
@@ -106,10 +131,12 @@ export function registerTools(server: McpServer, client: TimestampedClient, opts
         return fail(`Could not read file: ${(e as Error).message}`);
       }
 
-      const created =
+      const deadline = client.now() + wait_seconds * 1000;
+      const { res: created, error: createError } =
         visibility === "private"
-          ? await client.request("POST", "/timestamp/silent", { json: { file_hash: hash, user_notes: note } })
-          : await client.request("POST", "/timestamp/verifiable", { json: { file_hash: hash, user_metadata: public_metadata } });
+          ? await create(client, "/timestamp/silent", { json: { file_hash: hash, user_notes: note } })
+          : await create(client, "/timestamp/verifiable", { json: { file_hash: hash, user_metadata: public_metadata } });
+      if (!created) return createError!;
       const problem = apiProblem(created);
       if (problem) return problem;
       if (created.status >= 400) return fail(`Timestamp rejected: ${detailOf(created)}`);
@@ -129,22 +156,19 @@ export function registerTools(server: McpServer, client: TimestampedClient, opts
       let state: string = b.status;
       let errorMessage: string | null = null;
       if (!txid && state !== "failed") {
-        try {
-          const { last } = await poll(
-            client,
-            () => client.request("GET", `/timestamp/status/${b.record_id}`),
-            (r) => Boolean(r.body?.txid) || r.body?.status === "failed",
-            wait_seconds,
-            pollMs,
-          );
-          if (last?.status === 200) {
-            txid = last.body.txid ?? null;
-            state = last.body.status;
-            errorMessage = last.body.error_message ?? null;
-          }
-        } catch (e) {
-          errorMessage = `polling failed: ${(e as Error).message}`;
+        const { last, error } = await poll(
+          client,
+          () => client.request("GET", `/timestamp/status/${b.record_id}`, { timeoutMs: GET_TIMEOUT_MS }),
+          (r) => Boolean(r.body?.txid) || r.body?.status === "failed",
+          deadline,
+          pollMs,
+        );
+        if (last?.status === 200) {
+          txid = last.body.txid ?? null;
+          state = last.body.status;
+          errorMessage = last.body.error_message ?? null;
         }
+        errorMessage = error ?? errorMessage;
       }
 
       if (txid) {
@@ -171,19 +195,21 @@ export function registerTools(server: McpServer, client: TimestampedClient, opts
         "Call before accepting terms, a quote, a price or an offer, or before acting on what a page says, to record exactly what was shown. " +
         "The page is fetched by Timestamped's server, not by you, so pages behind your login show the logged-out view. " +
         "WARNING: the URL itself is written to the blockchain in plain text in every privacy mode; do not stamp URLs that contain tokens, session ids or personal data. " +
-        "'privacy' controls who can view the screenshot and record on timestamped.io. Takes about 10-40 seconds. Costs one transaction from the daily quota.",
+        "'privacy' only controls who can view the screenshot and record on timestamped.io. Takes about 10-40 seconds. Costs one transaction from the daily quota.",
       inputSchema: {
         url: z.string().url().refine((u) => /^https?:\/\//i.test(u), "only http(s) URLs"),
-        privacy: z.enum(["private", "public", "anonymous"]).default("private")
-          .describe("private: record and screenshot visible only to this account. public: visible to anyone and findable by URL. anonymous: not linked to the account."),
-        wait_seconds: waitArg(50),
+        privacy: z.enum(["private", "public"]).default("private")
+          .describe("private: record and screenshot visible only to this account. public: visible to anyone and findable by URL."),
+        wait_seconds: waitArg(45),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     async ({ url, privacy, wait_seconds }) => {
       const noKey = needKey();
       if (noKey) return noKey;
-      const created = await client.request("POST", "/url-timestamps/", { json: { url, privacy_mode: privacy } });
+      const deadline = client.now() + wait_seconds * 1000;
+      const { res: created, error: createError } = await create(client, "/url-timestamps/", { json: { url, privacy_mode: privacy } });
+      if (!created) return createError!;
       const problem = apiProblem(created);
       if (problem) return problem;
       if (created.status >= 400) return fail(`URL timestamp rejected: ${detailOf(created)}`);
@@ -191,11 +217,16 @@ export function registerTools(server: McpServer, client: TimestampedClient, opts
       const id: string = created.body.id;
       let rec = created.body;
       const terminal = (s: string) => s === "completed" || s === "failed";
+      let pollError: string | null = null;
       if (!terminal(rec.status)) {
-        const { last } = await poll(client, () => client.request("GET", `/url-timestamps/${id}`), (r) => terminal(r.body?.status), wait_seconds, pollMs);
+        const getRec = () => client.request("GET", `/url-timestamps/${id}`, { timeoutMs: GET_TIMEOUT_MS });
+        const { last, error } = await poll(client, getRec, (r) => terminal(r.body?.status), deadline, pollMs);
         if (last?.status === 200) rec = last.body;
+        pollError = error;
       }
-      return ok(urlRecordSummary(client, rec));
+      const summary = urlRecordSummary(client, rec);
+      if (pollError) summary.poll_error = pollError;
+      return ok(summary);
     },
   );
 
@@ -208,30 +239,42 @@ export function registerTools(server: McpServer, client: TimestampedClient, opts
         "Re-fetch the page behind an earlier URL timestamp (by its txid) and report whether it still matches what was recorded. " +
         "Use it when a counterparty disputes what a page said, or before relying on a page you stamped earlier. " +
         "The comparison is exact (text and screenshot bytes), so pages with ads, clocks or other dynamic content usually report content_changed=true even if the terms did not change; " +
-        "use get_proof for the original screenshot and compare yourself when that matters. Takes about 10-40 seconds and does not spend quota.",
+        "use get_proof for the original screenshot and compare yourself when that matters. Takes about 10-40 seconds; it starts a server job (rate-limited per IP) but does not spend transaction quota.",
       inputSchema: {
         txid: txidHex.optional().describe("txid of the original URL timestamp. Give this to start a check."),
         job_id: z.string().optional().describe("Resume a check that returned status 'pending'."),
-        wait_seconds: waitArg(50),
+        wait_seconds: waitArg(45),
       },
-      annotations: { readOnlyHint: true, openWorldHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },
     async ({ txid, job_id, wait_seconds }) => {
       if (Boolean(txid) === Boolean(job_id)) return fail("Give exactly one of txid (new check) or job_id (resume).");
+      const deadline = client.now() + wait_seconds * 1000;
       let jobId = job_id;
       if (txid) {
-        const started = await client.request("POST", "/url-timestamps/verify", { form: { mode: "check_changes", txid } });
+        const { res: started, error: startError } = await create(client, "/url-timestamps/verify", { form: { mode: "check_changes", txid } });
+        if (!started) return startError!;
         const problem = apiProblem(started);
         if (problem) return problem;
         if (started.status >= 400) return ok({ status: "not_checked", txid, reason: detailOf(started) });
         jobId = started.body.job_id;
       }
-      const getJob = () => client.request("GET", `/url-timestamps/verify/${jobId}`);
-      let job = job_id ? await getJob() : null;
-      if (job && job.status !== 200) return apiProblem(job) ?? ok({ status: "not_found", job_id: jobId, reason: detailOf(job) });
+      const getJob = () => client.request("GET", `/url-timestamps/verify/${jobId}`, { timeoutMs: GET_TIMEOUT_MS });
+      const resume = { tool: "check_url_changed", arguments: { job_id: jobId } };
+      let job: ApiResponse | null = null;
+      if (job_id) {
+        try {
+          job = await getJob();
+        } catch (e) {
+          return ok({ status: "pending", job_id: jobId, poll_error: (e as Error).message, next_step: resume });
+        }
+        if (job.status !== 200) return apiProblem(job) ?? ok({ status: "not_found", job_id: jobId, reason: detailOf(job) });
+      }
+      let pollError: string | null = null;
       if (!job || !["completed", "failed"].includes(job.body?.status)) {
-        const { last } = await poll(client, getJob, (r) => ["completed", "failed"].includes(r.body?.status), wait_seconds, pollMs);
+        const { last, error } = await poll(client, getJob, (r) => ["completed", "failed"].includes(r.body?.status), deadline, pollMs);
         if (last) job = last;
+        pollError = error;
       }
       const s = job?.body?.status;
       if (s === "completed") {
@@ -249,7 +292,7 @@ export function registerTools(server: McpServer, client: TimestampedClient, opts
           next_step: { tool: "check_url_changed", arguments: { job_id: jobId } },
         });
       }
-      return ok({ status: "pending", job_id: jobId, next_step: { tool: "check_url_changed", arguments: { job_id: jobId } } });
+      return ok({ status: "pending", job_id: jobId, poll_error: pollError ?? undefined, next_step: resume });
     },
   );
 
@@ -261,7 +304,8 @@ export function registerTools(server: McpServer, client: TimestampedClient, opts
       description:
         "Check that data (a SHA-256 or a local file) was timestamped in a given BSV transaction. " +
         "Use it before trusting a receipt someone hands you, or to confirm your own stamp. Private stamps also need the proof_blob returned at creation. " +
-        "This asks the Timestamped API, which checks the transaction on-chain; it does not need an API key. " +
+        "This asks the Timestamped API and does not need an API key. For private stamps the server checks the proof_blob against the transaction on-chain; " +
+        "for public stamps it compares the hash with its own record of that transaction (for a check that does not trust the server, use get_proof and verify the transaction yourself). " +
         "Returns verified=false with a reason (unknown txid, hash mismatch, bad proof) rather than an error.",
       inputSchema: {
         txid: txidHex,
@@ -300,7 +344,7 @@ export function registerTools(server: McpServer, client: TimestampedClient, opts
       title: "Get the proof for a timestamp",
       description:
         "Fetch the evidence behind a timestamp so it can be stored or handed to a third party. " +
-        "txid: the raw BSV transaction and its Merkle proof (available once mined). " +
+        "txid: the raw BSV transaction and its Merkle proof (available once mined) for a hash stamp; for URL stamps use url_record_id. " +
         "record_id: status of a hash stamp from stamp_hash (use when stamp_hash returned 'pending'), plus its proof once broadcast. " +
         "url_record_id: the proof package of a URL stamp (hashes, transaction, block data, verification steps) and a link to the original screenshot. Does not need an API key except for private records.",
       inputSchema: {
