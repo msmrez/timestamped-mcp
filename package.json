@@ -1,0 +1,42 @@
+{
+  "name": "timestamped-mcp",
+  "version": "0.1.0",
+  "description": "MCP server for Timestamped.io: independent, verifiable receipts for what an AI agent saw, did and agreed to.",
+  "main": "dist/server.js",
+  "scripts": {
+    "build": "tsc && chmod +x dist/index.js",
+    "test": "vitest run",
+    "prepublishOnly": "npm run build && npm test"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "timestamp",
+    "audit",
+    "ai-agents",
+    "bsv",
+    "proof-of-existence"
+  ],
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.12"
+  },
+  "bin": {
+    "timestamped-mcp": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  }
+}
