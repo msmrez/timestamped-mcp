@@ -28,7 +28,7 @@ function fail(message: string, extra: Record<string, unknown> = {}): ToolResult 
 
 /** Auth, rate-limit and server errors share one shape across tools. */
 function apiProblem(r: ApiResponse): ToolResult | null {
-  if (r.status === 401) return fail("Unauthorized: set a valid TIMESTAMPED_API_KEY (create one at https://timestamped.io/api-keys).");
+  if (r.status === 401) return fail("Unauthorized: set a valid TIMESTAMPED_API_KEY (create one at https://timestamped.io/settings/api-keys).");
   if (r.status === 403) return fail(`Forbidden: ${detailOf(r)}`);
   if (r.status === 429) return fail(`Rate limited: ${detailOf(r)}`, { status: "rate_limited", retry_after_seconds: r.retryAfter ?? null });
   if (r.status >= 500) return fail(`Timestamped API error ${r.status}: ${detailOf(r)}`);

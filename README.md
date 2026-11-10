@@ -35,7 +35,7 @@ When an agent reads a page, accepts a quote or produces a document, the record u
 
 ## Setup
 
-1. Create an API key at <https://timestamped.io/api-keys>. You only need it for stamping; verifying works without one.
+1. Create an API key at <https://timestamped.io/settings/api-keys>. You only need it for stamping; verifying works without one.
 2. Add the server to your client using one of the configs below.
 
 ### Claude Code
