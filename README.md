@@ -106,3 +106,18 @@ npx @modelcontextprotocol/inspector --cli node dist/index.js --method tools/list
 ## License
 
 MIT
+
+## Hosted (HTTP) mode
+
+`timestamped-mcp-http` serves the same tools over Streamable HTTP at `POST /mcp`, for agents that cannot run a
+local process. It is stateless: each request carries the caller's own Timestamped API key
+(`Authorization: Bearer ts_...`) and is served with that key only.
+
+```bash
+PORT=8787 MCP_ALLOWED_HOSTS=mcp.example.com timestamped-mcp-http   # behind a TLS proxy; binds 127.0.0.1
+```
+
+- `file_path` is refused in this mode (the server must never read its own disk for a caller); send `sha256`.
+- `MCP_ALLOWED_ORIGINS` lists browser origins allowed to call it; requests without an `Origin` header pass.
+- OAuth is not implemented yet: clients that only speak OAuth cannot connect to this mode.
+- Not tested against real MCP clients; only against the SDK's own HTTP client.

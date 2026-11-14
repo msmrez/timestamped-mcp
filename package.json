@@ -4,7 +4,7 @@
   "description": "MCP server for Timestamped.io: independent, verifiable receipts for what an AI agent saw, did and agreed to.",
   "main": "dist/server.js",
   "scripts": {
-    "build": "tsc && chmod +x dist/index.js",
+    "build": "tsc && chmod +x dist/index.js dist/http.js",
     "test": "vitest run",
     "prepublishOnly": "npm run build && npm test"
   },
@@ -29,7 +29,8 @@
     "vitest": "^4.1.12"
   },
   "bin": {
-    "timestamped-mcp": "dist/index.js"
+    "timestamped-mcp": "dist/index.js",
+    "timestamped-mcp-http": "dist/http.js"
   },
   "files": [
     "dist",

@@ -9,7 +9,11 @@ export interface ToolOptions {
   pollMs?: number;
   /** Hard cap on any wait; must stay under the MCP client request timeout (60 s by default). */
   maxWaitSeconds?: number;
+  /** Hosted server: `file_path` would name a file on OUR disk, so it is refused; callers send `sha256`. */
+  remote?: boolean;
 }
+
+const NO_FILES = "This server is hosted and cannot read files: hash the file yourself and send sha256.";
 
 const HEX64 = /^[0-9a-fA-F]{64}$/;
 const sha256Hex = z.string().regex(HEX64, "must be 64 hex characters (SHA-256)");
@@ -120,6 +124,7 @@ export function registerTools(server: McpServer, client: TimestampedClient, opts
     async ({ sha256, file_path, visibility, public_metadata, note, wait_seconds }) => {
       const noKey = needKey();
       if (noKey) return noKey;
+      if (opts.remote && file_path) return fail(NO_FILES);
       if (Boolean(sha256) === Boolean(file_path)) return fail("Give exactly one of sha256 or file_path.");
       if (visibility === "private" && public_metadata) return fail("public_metadata is only allowed with visibility=public.");
       if (visibility === "public" && note) return fail("note is only allowed with visibility=private.");
@@ -316,6 +321,7 @@ export function registerTools(server: McpServer, client: TimestampedClient, opts
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
     async ({ txid, sha256, file_path, proof_blob }) => {
+      if (opts.remote && file_path) return fail(NO_FILES);
       if (Boolean(sha256) === Boolean(file_path)) return fail("Give exactly one of sha256 or file_path.");
       let hash: string;
       try {
