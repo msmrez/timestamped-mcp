@@ -6,7 +6,9 @@
  * used for another's request. Auth is the caller's own Timestamped API key as a bearer token (a token we
  * issued for exactly this); OAuth is a later step. Runs behind a TLS proxy: it binds 127.0.0.1 by default.
  */
+import { realpathSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { fileURLToPath } from "node:url";
 import { createMcpExpressApp } from "@modelcontextprotocol/sdk/server/express.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { TimestampedClient } from "./client.js";
@@ -68,7 +70,8 @@ export function createHttpApp(opts: HttpOptions = {}) {
   return app;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// Started as a program (also through the npm bin symlink), not imported by a test.
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT ?? 8787);
   const host = process.env.HOST ?? "127.0.0.1";
   const list = (v?: string) => (v ? v.split(",").map((s) => s.trim()).filter(Boolean) : undefined);
