@@ -33,14 +33,12 @@ When an agent reads a page, accepts a quote or produces a document, the record u
 - **Private stamps:** the server checks the `proof_blob` against the transaction on-chain.
 - **Public stamps:** it compares your hash with its own record of that transaction.
 
-To check without trusting our server, use `get_proof`. It returns the raw transaction and Merkle proof, which you can check yourself against any BSV block-header source. An open-source offline verifier is planned.
+To check without trusting our server, use `get_proof`. It returns the raw transaction and Merkle proof, which you can check yourself against any BSV block-header source. An open-source offline verifier is at <https://timestamped.io/verifier/timestamped_verify.py> (format: <https://timestamped.io/verifier/proof-format.md>).
 
 ## Setup
 
 1. Create an API key at <https://timestamped.io/settings/api-keys>. You only need it for stamping; verifying works without one.
 2. Add the server to your client using one of the configs below.
-
-Until the package is published on npm, build it locally (`npm install && npm run build`). Then, in the configs below, replace `npx -y timestamped-mcp` with `node /path/to/timestamped-mcp/dist/index.js`.
 
 ### Claude Code
 

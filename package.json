@@ -39,5 +39,10 @@
   ],
   "engines": {
     "node": ">=20"
-  }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/msmrez/timestamped-mcp.git"
+  },
+  "homepage": "https://timestamped.io/developers"
 }
