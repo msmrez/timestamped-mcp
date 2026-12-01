@@ -4,17 +4,50 @@ An MCP server that gives AI agents **independent, verifiable receipts** for what
 
 When an agent reads a page, accepts a quote or produces a document, the record usually ends up in logs that the operator controls and can edit. This server lets the agent anchor that record with [Timestamped.io](https://timestamped.io) as a public blockchain transaction. The operator can't quietly edit or backdate a transaction after the fact, and anyone can check it on the public chain.
 
+There are two ways to use it:
+- **Record agent steps** (`record_steps`, `get_receipt`, `verify_receipt`): log each thing the agent saw, did or agreed to, with private metadata and an ordered stream, and keep a receipt per step that verifies offline.
+- **Stamp single items** (`stamp_hash`, `stamp_url`, `check_url_changed`, `verify_stamp`, `get_proof`): timestamp one file, hash or web page.
+
 ## Tools
 
 | Tool | Use it to | Needs API key |
 |---|---|---|
+| `record_steps` | Record one or more agent steps (a SHA-256, or text/JSON content hashed locally), each with optional private metadata and a stream position. Returns one receipt per step. | yes |
+| `get_receipt` | Fetch the receipts of a batch (`batch_id`) or one record (`record_id`), with the txid once broadcast. Also resumes a `pending` result. | yes |
+| `verify_receipt` | Check a receipt locally, without any server: digest, metadata commitment, Merkle path, and optionally the content. Does not check the chain (see below). | no |
 | `stamp_hash` | Timestamp a SHA-256 or a local file. The file is hashed locally and never uploaded. Private by default. | yes |
 | `stamp_url` | Record what a web page shows right now (full-page screenshot plus text, hashed and anchored). Call it before accepting terms, prices or offers. | yes |
 | `check_url_changed` | Re-fetch a stamped page and report whether it still matches. | no |
 | `verify_stamp` | Check that data was timestamped in a given transaction. Private stamps also need the `proof_blob`. | no |
 | `get_proof` | Fetch the raw transaction and Merkle proof of a hash stamp (by `txid` or `record_id`), or a URL stamp's proof package (by `url_record_id`). Also resumes a stamp that came back `pending`. | no (except private URL records) |
 
-**Waiting for results.** Stamping and page checks wait for the result inside the call, for up to 45 seconds in total, request time included. That keeps them under the 60-second request timeout most MCP clients use. If the result isn't ready by then, the tool returns `status: "pending"` together with the exact tool call that resumes it.
+**Waiting for results.** `get_receipt`, stamping and page checks wait for the result inside the call, for up to 45 seconds in total, request time included. That keeps them under the 60-second request timeout most MCP clients use. If the result isn't ready by then, the tool returns `status: "pending"` together with the exact tool call that resumes it.
+
+### Recording agent steps
+
+Call `record_steps` once per step, or once for a batch of steps. Each step is an agent record: its SHA-256 is bound to a fresh random nonce, an optional private metadata commitment and an optional stream position, and the record's digest is anchored on BSV. With `method: "merkle"` (the default) one transaction anchors a Merkle root of the whole batch. With `"single"`, each step gets its own transaction (at most 20 per call).
+
+```json
+{
+  "steps": [
+    { "content": "{\"tool\":\"web_search\",\"query\":\"acme quote\",\"top_result\":\"...\"}",
+      "metadata": { "agent_id": "buyer-1", "action": "read_search_result" },
+      "stream_id": "session-2026-12-01" },
+    { "content": "Accepted quote Q-118 from Acme: 40 units at 12.50 EUR",
+      "metadata": { "agent_id": "buyer-1", "action": "accept_quote", "counterparty": "acme" },
+      "stream_id": "session-2026-12-01" }
+  ]
+}
+```
+
+- **What is sent:** `content` is hashed locally from its exact UTF-8 bytes and never sent to the API. Keep the same string: `verify_receipt` and the offline verifier's `--file` hash those bytes again.
+  - `metadata` *is* sent to the API. It is stored encrypted and returned in the receipt, and only a salted commitment to it, hidden inside the record digest, is anchored.
+  - In hosted mode, `content` passes through the hosted MCP server to be hashed. It is not stored or forwarded, but send `sha256` instead if it must not leave your machine.
+- **Asynchronous:** the call returns at once, with `status: "pending"`, a `batch_id`, and one receipt per step. Each receipt's `txid` is `null` until the anchor is broadcast. Call `get_receipt` (the returned `next_step`) to fetch the receipts with their txid.
+- **Retries:** every call sends an `Idempotency-Key` header, which is your `idempotency_key` or a generated one, and returns it. If a call fails or times out, repeat it with the same key and the same steps. The server then returns the existing batch instead of recording, and charging, twice.
+- **Streams:** records with the same `stream_id` form a hash chain (sequence 1, 2, 3, ..., each linked to the previous digest). Pass `sequence` to fail with a conflict if the stream has moved on.
+  - Records removed from the *end* of a stream can't be detected from the chain alone, so keep the latest receipt.
+- **Keep every receipt.** It holds everything needed to verify the record later without Timestamped's help.
 
 ### Privacy, in plain terms
 
@@ -29,7 +62,27 @@ When an agent reads a page, accepts a quote or produces a document, the record u
 
 ### Verification today
 
-`verify_stamp` asks the Timestamped API. How far the check goes depends on the stamp:
+`verify_receipt` runs entirely locally and contacts no server. Following [section 10.6](https://timestamped.io/verifier/proof-format.md) steps 1-3, it checks:
+- that the record fields (nonce, file hash, metadata commitment, stream id, sequence, previous digest) hash to the receipt's `digest`;
+- that `metadata.json` and `metadata.salt` hash to the record's metadata commitment, if the receipt includes metadata;
+- for a Merkle batch, that the RFC 9162 audit path leads from the digest to the batch `root`;
+- optionally, that your content, SHA-256 or file matches the recorded file hash.
+
+It does **not** check:
+- that the transaction `txid` exists and carries the anchored hash (the digest, or the batch root) with its tag. For Merkle receipts, that tag is also the only thing that pins the batch size;
+- that the transaction is in a block, or when;
+- who issued the receipt. The optional service signature (`issuer`) is not checked, and anyone can build a self-consistent receipt;
+- the links between receipts of one stream.
+
+A fabricated receipt that is internally consistent passes `verify_receipt`. That is why the result is called `locally_consistent`, not `verified`, and lists what it did not check. For the full check, including the chain, block inclusion, stream links and the service signature, run the offline verifier:
+
+```bash
+python3 timestamped_verify.py receipt --receipt receipt.json [--file <recorded document>] [--issuer-key receipt-key.pem]
+```
+
+The checks are ported from the reference verifier, and the tests run them against the API's golden vectors.
+
+`verify_stamp`, for single stamps, asks the Timestamped API instead. How far its check goes depends on the stamp:
 - **Private stamps:** the server checks the `proof_blob` against the transaction on-chain.
 - **Public stamps:** it compares your hash with its own record of that transaction.
 
@@ -37,7 +90,7 @@ To check without trusting our server, use `get_proof`. It returns the raw transa
 
 ## Setup
 
-1. Create an API key at <https://timestamped.io/settings/api-keys>. You only need it for stamping; verifying works without one.
+1. Create an API key at <https://timestamped.io/settings/api-keys>. You only need it for recording and stamping; verifying works without one.
 2. Add the server to your client using one of the configs below.
 
 ### Claude Code
@@ -84,10 +137,10 @@ Use `~/.cursor/mcp.json` for all projects, or `.cursor/mcp.json` in a single pro
 
 | Variable | Default | |
 |---|---|---|
-| `TIMESTAMPED_API_KEY` | (unset) | Required for `stamp_hash` and `stamp_url` |
+| `TIMESTAMPED_API_KEY` | (unset) | Required for `record_steps`, `get_receipt`, `stamp_hash` and `stamp_url` |
 | `TIMESTAMPED_API_URL` | `https://timestamped.io/api/v1` | Point it at another deployment |
 
-Each stamp is a real transaction and counts against your plan's daily quota.
+Each stamp is a real transaction and counts against your plan's daily quota. Recorded steps count too: one unit per step with `single`, and one unit per 10 steps with `merkle` (the server's default setting).
 
 ## Development
 
@@ -98,7 +151,7 @@ npm run build
 npx @modelcontextprotocol/inspector --cli node dist/index.js --method tools/list
 ```
 
-- `src/server.ts` builds a transport-agnostic `McpServer`.
+- `src/server.ts` builds a transport-agnostic `McpServer` from `src/tools.ts` (stamps) and `src/record-tools.ts` (agent records). `src/receipt.ts` holds the offline receipt checks.
 - `src/index.ts` only wires it to stdio, so a remote (HTTP) transport can reuse the same tools unchanged.
 
 ## License
@@ -115,7 +168,7 @@ local process. It is stateless: each request carries the caller's own Timestampe
 PORT=8787 MCP_ALLOWED_HOSTS=mcp.example.com timestamped-mcp-http   # behind a TLS proxy; binds 127.0.0.1
 ```
 
-- `file_path` is refused in this mode (the server must never read its own disk for a caller); send `sha256`.
+- `file_path` is refused in this mode (the server must never read its own disk for a caller); send `sha256`. `record_steps` and `verify_receipt` also take `content`, which the hosted server hashes in memory.
 - `MCP_ALLOWED_ORIGINS` lists browser origins allowed to call it; requests without an `Origin` header pass.
 - OAuth is not implemented yet: clients that only speak OAuth cannot connect to this mode.
 - Not tested against real MCP clients; only against the SDK's own HTTP client.

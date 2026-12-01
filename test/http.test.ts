@@ -41,7 +41,7 @@ describe("hosted MCP over HTTP", () => {
     const alice = await connect(url, "ts_alice");
     const bob = await connect(url, "ts_bob");
     const names = (await alice.listTools()).tools.map((t) => t.name).sort();
-    expect(names).toEqual(["check_url_changed", "get_proof", "stamp_hash", "stamp_url", "verify_stamp"]);
+    expect(names).toEqual(["check_url_changed", "get_proof", "get_receipt", "record_steps", "stamp_hash", "stamp_url", "verify_receipt", "verify_stamp"]);
     await alice.callTool({ name: "verify_stamp", arguments: { txid: "b".repeat(64), sha256: H } });
     await bob.callTool({ name: "verify_stamp", arguments: { txid: "b".repeat(64), sha256: H } });
     expect(new Set(keys)).toEqual(new Set(["Bearer ts_alice", "Bearer ts_bob"]));
@@ -54,6 +54,9 @@ describe("hosted MCP over HTTP", () => {
     const r = (await client.callTool({ name: "stamp_hash", arguments: { file_path: "/etc/passwd" } })) as { isError?: boolean; content: { text: string }[] };
     expect(r.isError).toBe(true);
     expect(r.content[0].text).toContain("cannot read files");
+    const v = (await client.callTool({ name: "verify_receipt", arguments: { receipt: {}, file_path: "/etc/passwd" } })) as { isError?: boolean; content: { text: string }[] };
+    expect(v.isError).toBe(true);
+    expect(v.content[0].text).toContain("cannot read files");
     expect(keys).toEqual([]);
   });
 

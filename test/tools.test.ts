@@ -1,63 +1,14 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it } from "vitest";
-import { TimestampedClient } from "../src/client.js";
-import { createServer } from "../src/server.js";
-
-const H = "a".repeat(64);
-const TX = "b".repeat(64);
-const BASE = "https://api.test/api/v1";
-
-type Route = (req: { method: string; path: string; url: URL; body: any }) => { status?: number; body?: any; headers?: Record<string, string> } | undefined;
-
-/** Fake API: routes answer in order; records every request. Nothing touches the network or spends coins. */
-function fakeApi(route: Route, clock: { t: number; latencyMs: number }) {
-  const calls: { method: string; path: string; query: Record<string, string>; body: any; auth: string | null }[] = [];
-  const fetchImpl = (async (input: URL | string, init: RequestInit = {}) => {
-    clock.t += clock.latencyMs;
-    const url = new URL(String(input));
-    const path = url.pathname.replace("/api/v1", "");
-    let body: any = init.body;
-    if (typeof body === "string") body = JSON.parse(body);
-    else if (body instanceof FormData) body = Object.fromEntries(body.entries());
-    const auth = (init.headers as Record<string, string>)?.Authorization ?? null;
-    const method = init.method ?? "GET";
-    calls.push({ method, path, query: Object.fromEntries(url.searchParams), body, auth });
-    const r = route({ method, path, url, body }) ?? { status: 404, body: { detail: "no route" } };
-    return new Response(JSON.stringify(r.body ?? null), { status: r.status ?? 200, headers: r.headers });
-  }) as typeof fetch;
-  return { fetchImpl, calls };
-}
-
-async function connect(route: Route, { apiKey = "tsk_test" as string | null, latencyMs = 0 } = {}) {
-  const clock = { t: 0, latencyMs };
-  const api = fakeApi(route, clock);
-  const tc = new TimestampedClient({
-    baseUrl: BASE, apiKey: apiKey ?? undefined, fetch: api.fetchImpl,
-    sleep: async (ms) => { clock.t += ms; }, now: () => clock.t,
-  });
-  const server = createServer(tc, { pollMs: 1000, maxWaitSeconds: 50 });
-  const [a, b] = InMemoryTransport.createLinkedPair();
-  const client = new Client({ name: "test", version: "0" });
-  await Promise.all([server.connect(a), client.connect(b)]);
-  const call = async (name: string, args: Record<string, unknown>) => {
-    const res: any = await client.callTool({ name, arguments: args });
-    const text: string = res.content[0].text;
-    let data: any = text; // schema validation errors come back as plain text
-    try { data = JSON.parse(text); } catch { /* keep text */ }
-    return { isError: Boolean(res.isError), data };
-  };
-  return { client, call, calls: api.calls, clock };
-}
+import { BASE, H, TX, connect } from "./helpers.js";
 
 describe("server", () => {
-  it("lists the five tools with descriptions and annotations", async () => {
+  it("lists the eight tools with descriptions and annotations", async () => {
     const { client } = await connect(() => undefined);
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name).sort()).toEqual(["check_url_changed", "get_proof", "stamp_hash", "stamp_url", "verify_stamp"]);
+    expect(tools.map((t) => t.name).sort()).toEqual(["check_url_changed", "get_proof", "get_receipt", "record_steps", "stamp_hash", "stamp_url", "verify_receipt", "verify_stamp"]);
     for (const t of tools) expect(t.description!.length).toBeGreaterThan(100);
     expect(tools.find((t) => t.name === "verify_stamp")!.annotations?.readOnlyHint).toBe(true);
   });
