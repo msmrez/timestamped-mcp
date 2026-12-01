@@ -19,6 +19,7 @@ export interface RequestOptions {
   json?: unknown;
   form?: Record<string, string>;
   query?: Record<string, string | undefined>;
+  headers?: Record<string, string>;
   timeoutMs?: number;
 }
 
@@ -49,7 +50,7 @@ export class TimestampedClient {
     const url = new URL(this.url(path));
     for (const [k, v] of Object.entries(opts.query ?? {})) if (v !== undefined) url.searchParams.set(k, v);
 
-    const headers: Record<string, string> = { Accept: "application/json", "User-Agent": this.userAgent };
+    const headers: Record<string, string> = { ...opts.headers, Accept: "application/json", "User-Agent": this.userAgent };
     if (this.apiKey) headers.Authorization = `Bearer ${this.apiKey}`;
     let body: BodyInit | undefined;
     if (opts.json !== undefined) {

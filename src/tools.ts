@@ -13,29 +13,29 @@ export interface ToolOptions {
   remote?: boolean;
 }
 
-const NO_FILES = "This server is hosted and cannot read files: hash the file yourself and send sha256.";
+export const NO_FILES = "This server is hosted and cannot read files: hash the file yourself and send sha256.";
 
-const HEX64 = /^[0-9a-fA-F]{64}$/;
-const sha256Hex = z.string().regex(HEX64, "must be 64 hex characters (SHA-256)");
+export const HEX64 = /^[0-9a-fA-F]{64}$/;
+export const sha256Hex = z.string().regex(HEX64, "must be 64 hex characters (SHA-256)");
 const txidHex = z.string().regex(HEX64, "must be a 64-hex-character BSV transaction id");
 const explorer = (txid: string) => `https://bitails.io/tx/${txid}`;
 
-type ToolResult = { content: { type: "text"; text: string }[]; isError?: boolean };
+export type ToolResult = { content: { type: "text"; text: string }[]; isError?: boolean };
 
-function ok(data: Record<string, unknown>): ToolResult {
+export function ok(data: Record<string, unknown>): ToolResult {
   return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
 }
 
-function fail(message: string, extra: Record<string, unknown> = {}): ToolResult {
+export function fail(message: string, extra: Record<string, unknown> = {}): ToolResult {
   return { content: [{ type: "text", text: JSON.stringify({ error: message, ...extra }, null, 2) }], isError: true };
 }
 
 /** Auth, rate-limit and server errors share one shape across tools. */
-function apiProblem(r: ApiResponse): ToolResult | null {
-  if (r.status === 401) return fail("Unauthorized: set a valid TIMESTAMPED_API_KEY (create one at https://timestamped.io/settings/api-keys).");
-  if (r.status === 403) return fail(`Forbidden: ${detailOf(r)}`);
-  if (r.status === 429) return fail(`Rate limited: ${detailOf(r)}`, { status: "rate_limited", retry_after_seconds: r.retryAfter ?? null });
-  if (r.status >= 500) return fail(`Timestamped API error ${r.status}: ${detailOf(r)}`);
+export function apiProblem(r: ApiResponse, extra: Record<string, unknown> = {}): ToolResult | null {
+  if (r.status === 401) return fail("Unauthorized: set a valid TIMESTAMPED_API_KEY (create one at https://timestamped.io/settings/api-keys).", extra);
+  if (r.status === 403) return fail(`Forbidden: ${detailOf(r)}`, extra);
+  if (r.status === 429) return fail(`Rate limited: ${detailOf(r)}`, { status: "rate_limited", retry_after_seconds: r.retryAfter ?? null, ...extra });
+  if (r.status >= 500) return fail(`Timestamped API error ${r.status}: ${detailOf(r)}`, extra);
   return null;
 }
 
@@ -45,15 +45,15 @@ export async function sha256File(path: string): Promise<string> {
   return h.digest("hex");
 }
 
-const GET_TIMEOUT_MS = 10_000;
-const CREATE_TIMEOUT_MS = 30_000;
+export const GET_TIMEOUT_MS = 10_000;
+export const CREATE_TIMEOUT_MS = 30_000;
 
 /**
  * Poll `get` until `done`, an error status, or the wall-clock `deadline` (which the
  * caller starts before its create request). Never throws: a network error ends the
  * wait and is returned, so the caller can still hand back the record/job id.
  */
-async function poll(
+export async function poll(
   client: TimestampedClient,
   get: () => Promise<ApiResponse>,
   done: (r: ApiResponse) => boolean,
@@ -87,13 +87,15 @@ async function create(client: TimestampedClient, path: string, opts: { json?: un
   }
 }
 
+export const waitSchema = (maxWait: number, dflt: number) =>
+  z.number().int().min(0).max(maxWait).default(Math.min(dflt, maxWait))
+    .describe(`Total seconds this call may take, request included (max ${maxWait}). On timeout you get status "pending" and the exact call to resume.`);
+
 export function registerTools(server: McpServer, client: TimestampedClient, opts: ToolOptions = {}): void {
   const pollMs = opts.pollMs ?? 2000;
   // Whole-call budget, create request included; MCP clients time out at 60 s by default.
   const maxWait = opts.maxWaitSeconds ?? 45;
-  const waitArg = (dflt: number) =>
-    z.number().int().min(0).max(maxWait).default(Math.min(dflt, maxWait))
-      .describe(`Total seconds this call may take, request included (max ${maxWait}). On timeout you get status "pending" and the exact call to resume.`);
+  const waitArg = (dflt: number) => waitSchema(maxWait, dflt);
   const needKey = () => (client.hasKey ? null : fail("TIMESTAMPED_API_KEY is not set. Stamping needs an API key; verifying does not."));
 
   // ---------------------------------------------------------------- stamp_hash
