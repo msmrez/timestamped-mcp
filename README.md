@@ -62,7 +62,7 @@ Call `record_steps` once per step, or once for a batch of steps. Each step is an
 
 ### Verification today
 
-`verify_receipt` runs entirely locally and contacts no server. Following [section 10.6](https://timestamped.io/verifier/proof-format.md) steps 1-3, it checks:
+`verify_receipt` runs entirely locally and contacts no server. It follows [section 10.6](https://timestamped.io/verifier/proof-format.md) steps 1-2 and the Merkle-path part of step 3, and checks:
 - that the record fields (nonce, file hash, metadata commitment, stream id, sequence, previous digest) hash to the receipt's `digest`;
 - that `metadata.json` and `metadata.salt` hash to the record's metadata commitment, if the receipt includes metadata;
 - for a Merkle batch, that the RFC 9162 audit path leads from the digest to the batch `root`;

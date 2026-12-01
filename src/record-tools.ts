@@ -63,7 +63,7 @@ export function registerRecordTools(server: McpServer, client: TimestampedClient
         idempotency_key: z.string().regex(/^[\x21-\x7e]{1,100}$/, "1-100 printable ASCII characters, no spaces").optional()
           .describe("Reuse the key returned by an earlier call to retry it safely. Generated when omitted."),
       },
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     async ({ steps, method, idempotency_key }) => {
       const noKey = needKey();
@@ -98,7 +98,8 @@ export function registerRecordTools(server: McpServer, client: TimestampedClient
       if (res.status >= 400) return fail(`Steps rejected: ${detailOf(res)}`, withKey);
 
       const b = res.body;
-      const records = (b?.records ?? []).map(recordView);
+      if (!b?.batch_id || !Array.isArray(b.records) || !b.records.length) return fail(`Unexpected response ${res.status}: ${JSON.stringify(b)}`, withKey);
+      const records = b.records.map(recordView);
       return ok({
         ...summarize(records, { batch_id: b?.batch_id }),
         batch_id: b?.batch_id, method: b?.method, size: b?.size, state: b?.state, root: b?.root ?? null, ...withKey,
@@ -152,6 +153,7 @@ export function registerRecordTools(server: McpServer, client: TimestampedClient
       }
 
       const b = res.body;
+      if (!recordsOf(b).length || !recordsOf(b).every((r) => r?.receipt)) return fail(`Unexpected response ${res.status}: ${JSON.stringify(b)}`, ids);
       const records = recordsOf(b).map(recordView);
       const head = batch_id
         ? { batch_id: b.batch_id, method: b.method, size: b.size, root: b.root ?? null, state: b.state, records }
@@ -172,7 +174,7 @@ export function registerRecordTools(server: McpServer, client: TimestampedClient
       title: "Check an agent-record receipt locally",
       description:
         "Check a receipt from record_steps or get_receipt without trusting or contacting any server, and optionally that it records given content. " +
-        "Checks: the record fields hash to the digest, the private metadata matches its commitment, and the Merkle path leads from the digest to the batch root (docs section 10.6 steps 1-3). " +
+        "Checks: the record fields hash to the digest, the private metadata matches its commitment, and the Merkle path leads from the digest to the batch root (proof-format section 10.6 steps 1-2 and the Merkle-path part of step 3). " +
         "It does NOT check the blockchain: not that the transaction exists, carries the anchored hash or is in a block, and not who issued the receipt. " +
         "A fabricated but self-consistent receipt passes these checks; for the on-chain check run the offline verifier (the result names the exact command). " +
         "Pass the receipt object, and content (the same string given to record_steps), sha256, or a local file_path to compare with the recorded hash.",

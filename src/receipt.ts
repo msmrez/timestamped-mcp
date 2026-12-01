@@ -1,5 +1,5 @@
 /**
- * Offline checks of an agent-record receipt: docs/proof-format.md section 10.6, steps 1-3 before the chain.
+ * Offline checks of an agent-record receipt: docs/proof-format.md section 10.6 steps 1-2 and the Merkle-path part of step 3 (nothing on-chain).
  * A port of check_receipt / receipt_digest / batch_root in the reference verifier (verifier/timestamped_verify.py
  * of the Timestamped API); the check labels are the verifier's. Nothing here touches the network.
  */
@@ -70,7 +70,7 @@ export function batchRoot(index: number, size: number, leafHex: string, path: un
 export interface Check { check: string; ok: boolean; reason?: string }
 
 /**
- * Section 10.6 steps 1-3 (before the chain). Throws on a receipt that is not a timestamped.io/receipt 1.0 or has
+ * Section 10.6 steps 1-2 and the Merkle-path part of step 3. Throws on a receipt that is not a timestamped.io/receipt 1.0 or has
  * an unknown anchor method, as the reference verifier does. `anchored` is the hash the transaction must carry.
  */
 export function checkReceipt(receipt: any): { checks: Check[]; anchored: string } {

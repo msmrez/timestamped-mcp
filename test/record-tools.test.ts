@@ -93,6 +93,13 @@ describe("record_steps", () => {
     expect(off.data.error).toMatch(/not available/);
   });
 
+  it("an unexpected 2xx body is an error, not a failed recording", async () => {
+    const { call } = await connect(() => ({ status: 202, body: { batch_id: BATCH, records: [] } }));
+    const r = await call("record_steps", { steps: [{ sha256: H }], idempotency_key: "k" });
+    expect(r.isError).toBe(true);
+    expect(r.data).toMatchObject({ idempotency_key: "k", error: expect.stringContaining("Unexpected response") });
+  });
+
   it("rejects bad input before calling the API", async () => {
     const { call, calls } = await connect(() => undefined);
     for (const args of [
@@ -160,6 +167,11 @@ describe("get_receipt", () => {
     const { call } = await connect(() => { throw new Error("network down"); });
     const { data } = await call("get_receipt", { record_id: REC[1] });
     expect(data).toMatchObject({ status: "pending", poll_error: "network down", next_step: { tool: "get_receipt", arguments: { record_id: REC[1] } } });
+  });
+
+  it("an unexpected body is an error", async () => {
+    const { call } = await connect(() => ({ body: { batch_id: BATCH, records: [] } }));
+    expect((await call("get_receipt", { batch_id: BATCH })).data.error).toMatch(/Unexpected response/);
   });
 
   it("not found, and exactly one id", async () => {
