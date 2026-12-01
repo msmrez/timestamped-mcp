@@ -140,7 +140,7 @@ Use `~/.cursor/mcp.json` for all projects, or `.cursor/mcp.json` in a single pro
 | `TIMESTAMPED_API_KEY` | (unset) | Required for `record_steps`, `get_receipt`, `stamp_hash` and `stamp_url` |
 | `TIMESTAMPED_API_URL` | `https://timestamped.io/api/v1` | Point it at another deployment |
 
-Each stamp is a real transaction and counts against your plan's daily quota. Recorded steps count too: one unit per step with `single`, and one unit per 10 steps with `merkle` (the server's default setting).
+Each stamp (`stamp_hash`, `stamp_url`) is a real transaction and counts against your plan's daily file-stamp quota, and so does each step recorded with `single`. Steps recorded with `merkle` (the default) do not use the daily quota: they come out of your plan's monthly agent-receipt allowance (Free 5,000, Developer 200,000, Team 1,000,000 a calendar month). Past the allowance, prepaid credits pay: one credit per 100 Merkle steps, rounded up per call. With neither, the call fails with 429.
 
 ## Development
 

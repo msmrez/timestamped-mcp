@@ -48,7 +48,7 @@ export function registerRecordTools(server: McpServer, client: TimestampedClient
         "Each step is a SHA-256, or text/JSON content given as a string; content is hashed locally from its exact UTF-8 bytes and never sent to the API (keep the same string to verify later). " +
         "metadata (who/what/why, e.g. {agent_id, action, counterparty}) IS sent to the API and stored encrypted; only a salted commitment to it is anchored. " +
         "stream_id chains records into an ordered log (each links to the previous). Returns immediately: anchoring happens in the background, so the receipts' txid is null at first; " +
-        "call get_receipt (the returned next_step) to get them with txid. Send the same idempotency_key and the same steps to retry safely without recording or paying twice. Uses the daily transaction quota.",
+        "call get_receipt (the returned next_step) to get them with txid. Send the same idempotency_key and the same steps to retry safely without recording or paying twice. Billing: merkle steps use the plan's monthly agent-receipt allowance, then prepaid credits (1 per 100 steps, rounded up per call); single steps use the daily transaction quota.",
       inputSchema: {
         steps: z.array(z.object({
           sha256: sha256Hex.optional().describe("SHA-256 of what is being recorded. Give this or content."),
