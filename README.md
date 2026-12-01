@@ -43,7 +43,7 @@ To check without trusting our server, use `get_proof`. It returns the raw transa
 ### Claude Code
 
 ```bash
-claude mcp add timestamped --env TIMESTAMPED_API_KEY=tsk_... -- npx -y timestamped-mcp
+claude mcp add timestamped --env TIMESTAMPED_API_KEY=ts_... -- npx -y timestamped-mcp
 ```
 
 ### Claude Desktop
@@ -58,7 +58,7 @@ Add this to `claude_desktop_config.json`:
     "timestamped": {
       "command": "npx",
       "args": ["-y", "timestamped-mcp"],
-      "env": { "TIMESTAMPED_API_KEY": "tsk_..." }
+      "env": { "TIMESTAMPED_API_KEY": "ts_..." }
     }
   }
 }
@@ -74,7 +74,7 @@ Use `~/.cursor/mcp.json` for all projects, or `.cursor/mcp.json` in a single pro
     "timestamped": {
       "command": "npx",
       "args": ["-y", "timestamped-mcp"],
-      "env": { "TIMESTAMPED_API_KEY": "tsk_..." }
+      "env": { "TIMESTAMPED_API_KEY": "ts_..." }
     }
   }
 }
