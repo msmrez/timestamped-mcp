@@ -7,6 +7,8 @@ import { createHash } from "node:crypto";
 
 const RECORD_MAGIC = Buffer.from("timestamped.io/record1.0"); // magic + version, section 10.1
 const METADATA_DOMAIN = Buffer.from("timestamped.io/metadata/1.0");
+const FIELD_DOMAIN = Buffer.from("timestamped.io/metadata-field/1.0");
+const FIELDS_DOMAIN = Buffer.from("timestamped.io/metadata-fields/1.0");
 const HEX64 = /^[0-9a-fA-F]{64}$/;
 const HEX = /^(?:[0-9a-fA-F]{2})*$/;
 
@@ -41,6 +43,31 @@ export function metadataCommitment(saltHex: string, json: string): string {
   if (typeof saltHex !== "string" || !HEX.test(saltHex)) throw new Error("metadata.salt must be hex");
   if (typeof json !== "string") throw new Error("metadata.json must be a string");
   return sha256(METADATA_DOMAIN, Buffer.from(saltHex, "hex"), Buffer.from(json, "utf8")).toString("hex");
+}
+
+/** Section 10.11: the commitment over metadata fields. A field is shown (value and salt) or hidden (only its hash). */
+export function fieldsCommitment(fields: unknown): string {
+  if (!Array.isArray(fields)) throw new Error("fields must be a list");
+  const parts: Buffer[] = [FIELDS_DOMAIN];
+  let prev: Buffer | null = null;
+  for (const f of fields) {
+    if (typeof f !== "object" || f === null || typeof f.name !== "string") throw new Error("every field needs a name");
+    const name = Buffer.from(f.name, "utf8");
+    if (name.length > 0xffff) throw new Error("a field name is too long");
+    if (prev !== null && Buffer.compare(prev, name) >= 0) throw new Error("field names must be unique and in order");
+    prev = name;
+    const len = Buffer.alloc(2);
+    len.writeUInt16BE(name.length);
+    let hash: Buffer;
+    if ("value" in f) {
+      if (typeof f.value !== "string") throw new Error("a field value must be JSON text");
+      hash = sha256(FIELD_DOMAIN, hex32(f.salt ?? ""), len, name, Buffer.from(f.value, "utf8"));
+    } else {
+      hash = hex32(f.hash ?? "");
+    }
+    parts.push(len, name, hash);
+  }
+  return sha256(...parts).toString("hex");
 }
 
 /** Root of an RFC 9162 Merkle tree from one leaf and its audit path (leaf level first), by recursive split. */
@@ -90,6 +117,12 @@ export function checkReceipt(receipt: any): { checks: Check[]; anchored: string 
   const meta = receipt.metadata;
   if (meta !== null && meta !== undefined) {
     attempt("the metadata matches the record's commitment", () => metadataCommitment(meta.salt, meta.json) === rec.metadata_commitment);
+  }
+  const fields = receipt.fields;
+  if (fields !== null && fields !== undefined) {
+    const hidden = Array.isArray(fields) ? fields.filter((f) => typeof f === "object" && f !== null && !("value" in f)).length : 0;
+    const shown = Array.isArray(fields) ? fields.length - hidden : 0;
+    attempt(`the metadata fields match the record's commitment (${shown} shown, ${hidden} hidden)`, () => fieldsCommitment(fields) === rec.metadata_commitment);
   }
   if (anchor.method === "merkle") {
     const m = anchor.merkle ?? {};

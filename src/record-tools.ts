@@ -227,7 +227,7 @@ export function registerRecordTools(server: McpServer, client: TimestampedClient
           ? "the service signature in issuer (section 10.8): needs the service's public key, which this tool does not take"
           : "who created the receipt: it has no service signature, and anyone can build a self-consistent receipt",
       ];
-      if (rc.record.metadata_commitment && (rc.metadata === null || rc.metadata === undefined)) {
+      if (rc.record.metadata_commitment && (rc.metadata === null || rc.metadata === undefined) && (rc.fields === null || rc.fields === undefined)) {
         notChecked.push("the private metadata: the receipt has a metadata commitment but not the metadata itself");
       }
       if (rc.record.stream_id) {

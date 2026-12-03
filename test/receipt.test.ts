@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { batchRoot, checkReceipt, metadataCommitment, recordDigest } from "../src/receipt.js";
+import { batchRoot, checkReceipt, fieldsCommitment, metadataCommitment, recordDigest } from "../src/receipt.js";
 
 const fx = JSON.parse(readFileSync(new URL("./fixtures/receipts.json", import.meta.url), "utf8"));
 const NONCE = "11".repeat(32);
@@ -158,5 +158,27 @@ describe("checkReceipt on receipts built by the API", () => {
     const r = clone(fx.single_plain);
     r.record.nonce = "11".repeat(31) + "1g";
     expect(checkReceipt(r).checks[0]).toMatchObject({ ok: false, reason: expect.stringContaining("64 hex") });
+  });
+});
+
+describe("metadata fields (proof-format 10.11), vector from the API and the reference verifier", () => {
+  const fields = () => [
+    { name: "agent_id", value: '"a-7"', salt: "d1ead57405a68f3a5c2cd32dc178f8df7d8fb2a61f3900018c1c0507752ed07f" },
+    { name: "amount", hash: "828d2befafa0bf3a00dc5e3f3a548724745ff6687b4b92a2af44efd8d671d06e" },
+    { name: "é", value: '"s3"', salt: "2445a1fe5ea6e3a6a788fcd7694ae2e660a1b57669bd103992c9cea6979eedcd" },
+  ];
+  const COMMITMENT = "a80460efbb57a0aa985a46be7140d2d71df1a09e15812ed8111b71fe0376d5b0";
+
+  it("shown and hidden fields give the commitment", () => {
+    expect(fieldsCommitment(fields())).toBe(COMMITMENT);
+  });
+
+  it("a changed value, a changed hash and a changed order do not", () => {
+    const a = fields(); a[0].value = '"a-8"';
+    expect(fieldsCommitment(a)).not.toBe(COMMITMENT);
+    const b = fields(); b[1].hash = "00".repeat(32);
+    expect(fieldsCommitment(b)).not.toBe(COMMITMENT);
+    expect(() => fieldsCommitment(fields().reverse())).toThrow("in order");
+    expect(() => fieldsCommitment([fields()[0], fields()[0]])).toThrow("in order");
   });
 });
