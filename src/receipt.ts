@@ -59,6 +59,7 @@ export function fieldsCommitment(fields: unknown): string {
     const len = Buffer.alloc(2);
     len.writeUInt16BE(name.length);
     let hash: Buffer;
+    if ("value" in f === "hash" in f) throw new Error("a field is either shown (value and salt) or hidden (hash)");
     if ("value" in f) {
       if (typeof f.value !== "string") throw new Error("a field value must be JSON text");
       hash = sha256(FIELD_DOMAIN, hex32(f.salt ?? ""), len, name, Buffer.from(f.value, "utf8"));
