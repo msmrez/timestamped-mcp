@@ -230,6 +230,9 @@ export function registerRecordTools(server: McpServer, client: TimestampedClient
       if (rc.record.metadata_commitment && (rc.metadata === null || rc.metadata === undefined) && (rc.fields === null || rc.fields === undefined)) {
         notChecked.push("the private metadata: the receipt has a metadata commitment but not the metadata itself");
       }
+      if (Array.isArray(rc.fields) && rc.fields.some((f: any) => f?.name === "@signer" && "value" in f)) {
+        notChecked.push("the agent's own signature in the @signer field (proof-format section 10.12): the offline verifier checks it");
+      }
       if (rc.record.stream_id) {
         notChecked.push("the links to other records of the stream (pass all of the stream's receipts to the offline verifier)");
       }
