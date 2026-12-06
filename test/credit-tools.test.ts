@@ -161,6 +161,16 @@ describe("record_steps out of allowance", () => {
     expect(r.isError).toBe(true);
     expect(r.data.hint).toMatch(/get_credits.*buy_credits/);
     expect(r.data.idempotency_key).toBeTruthy();
+    expect(r.data.status).toBe("limit_reached");
+  });
+
+  it("calls a used-up daily quota a limit, not a rate limit, on other tools", async () => {
+    const { call } = await connect(() => ({ status: 429, body: { detail: "Daily transaction limit reached (5 per day)." } }));
+    const r = await call("stamp_hash", { sha256: H });
+    expect(r.data).toMatchObject({ status: "limit_reached", hint: expect.stringMatching(/buy_credits/) });
+    expect(r.data.error).toMatch(/^Limit reached/);
+    const web = await connect(() => ({ status: 429, body: "<html>429 Too Many Requests</html>" }));
+    expect((await web.call("stamp_hash", { sha256: H })).data).toMatchObject({ status: "rate_limited", retry_after_seconds: null });
   });
 });
 

@@ -34,7 +34,12 @@ export function fail(message: string, extra: Record<string, unknown> = {}): Tool
 export function apiProblem(r: ApiResponse, extra: Record<string, unknown> = {}): ToolResult | null {
   if (r.status === 401) return fail("Unauthorized: set a valid TIMESTAMPED_API_KEY (create one at https://timestamped.io/settings/api-keys).", extra);
   if (r.status === 403) return fail(`Forbidden: ${detailOf(r)}`, extra);
-  if (r.status === 429) return fail(`Rate limited: ${detailOf(r)}`, { status: "rate_limited", retry_after_seconds: r.retryAfter ?? null, ...extra });
+  if (r.status === 429) {
+    // An allowance that ran out: the API's own text, and no Retry-After (its rate limiters always send one; the
+    // web server's 429 has neither). Waiting a minute will not help there.
+    if (r.retryAfter == null && typeof r.body?.detail === "string") return fail(`Limit reached: ${detailOf(r)}`, { status: "limit_reached", hint: "get_credits shows the balance, buy_credits starts a purchase.", ...extra });
+    return fail(`Rate limited: ${detailOf(r)}`, { status: "rate_limited", retry_after_seconds: r.retryAfter ?? null, ...extra });
+  }
   if (r.status >= 500) return fail(`Timestamped API error ${r.status}: ${detailOf(r)}`, extra);
   return null;
 }
