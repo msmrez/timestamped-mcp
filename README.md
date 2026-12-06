@@ -4,9 +4,11 @@ An MCP server that gives AI agents **independent, verifiable receipts** for what
 
 When an agent reads a page, accepts a quote or produces a document, the record usually ends up in logs that the operator controls and can edit. This server lets the agent anchor that record with [Timestamped.io](https://timestamped.io) as a public blockchain transaction. The operator can't quietly edit or backdate a transaction after the fact, and anyone can check it on the public chain.
 
-There are two ways to use it:
+What it does:
 - **Record agent steps** (`record_steps`, `get_receipt`, `verify_receipt`): log each thing the agent saw, did or agreed to, with private metadata and an ordered stream, and keep a receipt per step that verifies offline.
 - **Stamp single items** (`stamp_hash`, `stamp_url`, `check_url_changed`, `verify_stamp`, `get_proof`): timestamp one file, hash or web page.
+- **Hand over evidence** (`get_evidence_pack`, `get_proof` with `format`): a whole stream as one file that checks offline, or a proof as a BUMP or BEEF for a BSV wallet.
+- **Pay for itself** (`get_credits`, `buy_credits`, `get_invoice`): read the credit balance and buy more with BSV, BCH, BTC or LTC.
 
 ## Tools
 
@@ -14,12 +16,16 @@ There are two ways to use it:
 |---|---|---|
 | `record_steps` | Record one or more agent steps (a SHA-256, or text/JSON content hashed locally), each with optional private metadata and a stream position. Returns one receipt per step. | yes |
 | `get_receipt` | Fetch the receipts of a batch (`batch_id`) or one record (`record_id`), with the txid once broadcast. Also resumes a `pending` result. | yes |
+| `get_evidence_pack` | Fetch a stream (`stream_id`) as one evidence pack: receipts, signed checkpoint, public key and the block evidence of every mined anchor. Saves it to `file_path`, or returns a small pack inline. | yes |
 | `verify_receipt` | Check a receipt locally, without any server: digest, metadata commitment, Merkle path, and optionally the content. Does not check the chain (see below). | no |
 | `stamp_hash` | Timestamp a SHA-256 or a local file. The file is hashed locally and never uploaded. Private by default. | yes |
 | `stamp_url` | Record what a web page shows right now (full-page screenshot plus text, hashed and anchored). Call it before accepting terms, prices or offers. | yes |
 | `check_url_changed` | Re-fetch a stamped page and report whether it still matches. | no |
 | `verify_stamp` | Check that data was timestamped in a given transaction. Private stamps also need the `proof_blob`. | no |
-| `get_proof` | Fetch the raw transaction and Merkle proof of a hash stamp (by `txid` or `record_id`), or a URL stamp's proof package (by `url_record_id`). Also resumes a stamp that came back `pending`. | no (except private URL records) |
+| `get_proof` | Fetch the raw transaction and Merkle proof of a hash stamp (by `txid` or `record_id`), or a URL stamp's proof package (by `url_record_id`). Also resumes a stamp that came back `pending`. `format: "bump"` or `"beef"` returns the proof as a BRC-74 BUMP, or the transaction and proof as one BRC-62 BEEF. | no (except private URL records) |
+| `get_credits` | Read the prepaid credit balance and what credits pay for. | yes |
+| `buy_credits` | Create an invoice for 500 to 1,000,000 credits ($0.01 each) in BSV, BCH, BTC or LTC. Returns an address and an exact amount. It does not pay. | yes |
+| `get_invoice` | Check whether an invoice from `buy_credits` is paid. | no |
 
 **Waiting for results.** `get_receipt`, stamping and page checks wait for the result inside the call, for up to 45 seconds in total, request time included. That keeps them under the 60-second request timeout most MCP clients use. If the result isn't ready by then, the tool returns `status: "pending"` together with the exact tool call that resumes it.
 
@@ -143,6 +149,10 @@ Use `~/.cursor/mcp.json` for all projects, or `.cursor/mcp.json` in a single pro
 | `TIMESTAMPED_API_URL` | `https://timestamped.io/api/v1` | Point it at another deployment |
 
 Each stamp (`stamp_hash`, `stamp_url`) is a real transaction and counts against your plan's daily file-stamp quota, and so does each step recorded with `single`. Steps recorded with `merkle` (the default) do not use the daily quota: they come out of your plan's monthly agent-receipt allowance (Free 5,000, Developer 200,000, Team 1,000,000 a calendar month). Past the allowance, prepaid credits pay: one credit per 100 Merkle steps, rounded up per call. With neither, the call fails with 429.
+
+### Buying credits
+
+An agent can top up by itself. `buy_credits` asks the API for an invoice and returns an address, an exact amount and an expiry time. This server holds no wallet and never pays: the agent pays with a wallet tool it already has, or passes the invoice to its operator. The exact amount must arrive in one payment before the invoice expires. `get_invoice` then reports `pending` until the payment has enough confirmations, and `paid` once the credits are on the account. A payment that confirms after the expiry is still credited, so an invoice must never be paid twice. An account can have three unpaid credit invoices at a time.
 
 ## Development
 

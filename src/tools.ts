@@ -352,21 +352,24 @@ export function registerTools(server: McpServer, client: TimestampedClient, opts
       title: "Get the proof for a timestamp",
       description:
         "Fetch the evidence behind a timestamp so it can be stored or handed to a third party. " +
-        "txid: the raw BSV transaction and its Merkle proof (available once mined) for a hash stamp; for URL stamps use url_record_id. " +
+        "txid: the raw BSV transaction and its Merkle proof (available once mined) for a hash stamp; for URL stamps use url_record_id. format picks the proof format (TSC, BUMP, or a BEEF for BSV wallets). " +
         "record_id: status of a hash stamp from stamp_hash (use when stamp_hash returned 'pending'), plus its proof once broadcast. " +
         "url_record_id: the proof package of a URL stamp (hashes, transaction, block data, verification steps) and a link to the original screenshot. Does not need an API key except for private records.",
       inputSchema: {
         txid: txidHex.optional(),
         record_id: z.number().int().positive().optional().describe("record_id returned by stamp_hash."),
         url_record_id: z.string().uuid().optional().describe("record_id returned by stamp_url."),
+        format: z.enum(["tsc", "bump", "beef"]).optional().describe(
+          "With txid or record_id. tsc (default): TSC Merkle proof. bump: the proof as a BRC-74 BUMP. beef: the BUMP plus `beef`, the transaction and its proof as one BRC-62 BEEF hex string to hand to a BSV wallet or SDK. bump and beef need a mined transaction."),
       },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
-    async ({ txid, record_id, url_record_id }) => {
+    async ({ txid, record_id, url_record_id, format }) => {
       if ([txid, record_id, url_record_id].filter((v) => v !== undefined).length !== 1) {
         return fail("Give exactly one of txid, record_id or url_record_id.");
       }
 
+      if (url_record_id && format) return fail("format applies to txid or record_id; a URL stamp has its own proof package.");
       if (url_record_id) {
         const rec = await client.request("GET", `/url-timestamps/${url_record_id}`);
         if (rec.status !== 200) return apiProblem(rec) ?? ok({ status: "not_found", url_record_id, reason: detailOf(rec) });
@@ -390,11 +393,17 @@ export function registerTools(server: McpServer, client: TimestampedClient, opts
         id = st.body.txid;
       }
 
-      const p = await client.request("GET", `/proof/${id}`);
+      const p = await client.request("GET", `/proof/${id}`, { query: { format } });
+      // 409: the BUMP or BEEF does not exist until the transaction is in a block.
+      if (p.status === 409) {
+        return ok({ status: "broadcast", ...header, txid: id, reason: detailOf(p),
+          next_step: { tool: "get_proof", arguments: { ...(record_id !== undefined ? { record_id } : { txid: id }), format } } });
+      }
       if (p.status !== 200) return apiProblem(p) ?? ok({ status: "not_found", txid: id, ...header, reason: detailOf(p) });
       return ok({
         status: p.body.merkle_proof ? "mined" : "broadcast", ...header, txid: id, explorer_url: explorer(id!),
         raw_transaction_hex: p.body.raw_transaction_hex, merkle_proof: p.body.merkle_proof ?? null,
+        ...(format === "beef" ? { beef: p.body.beef ?? null } : {}),
         note: p.body.merkle_proof ? undefined : "No Merkle proof yet: the transaction is not mined. Try again in a few minutes.",
       });
     },

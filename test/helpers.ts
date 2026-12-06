@@ -29,14 +29,14 @@ export function fakeApi(route: Route, clock: { t: number; latencyMs: number }) {
   return { fetchImpl, calls };
 }
 
-export async function connect(route: Route, { apiKey = "tsk_test" as string | null, latencyMs = 0 } = {}) {
+export async function connect(route: Route, { apiKey = "tsk_test" as string | null, latencyMs = 0, remote = false } = {}) {
   const clock = { t: 0, latencyMs };
   const api = fakeApi(route, clock);
   const tc = new TimestampedClient({
     baseUrl: BASE, apiKey: apiKey ?? undefined, fetch: api.fetchImpl,
     sleep: async (ms) => { clock.t += ms; }, now: () => clock.t,
   });
-  const server = createServer(tc, { pollMs: 1000, maxWaitSeconds: 50 });
+  const server = createServer(tc, { pollMs: 1000, maxWaitSeconds: 50, remote });
   const [a, b] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "test", version: "0" });
   await Promise.all([server.connect(a), client.connect(b)]);

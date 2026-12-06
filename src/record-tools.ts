@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { writeFile } from "node:fs/promises";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { type ApiResponse, type TimestampedClient, detailOf } from "./client.js";
@@ -92,7 +93,9 @@ export function registerRecordTools(server: McpServer, client: TimestampedClient
       if (res.status === 404) {
         return fail("Agent records are not available on this Timestamped server (POST /timestamp/batch returned 404; the feature may be switched off).", withKey);
       }
-      const problem = apiProblem(res, withKey);
+      const problem = apiProblem(res, res.status === 429
+        ? { ...withKey, hint: "If the allowance and the credits are used up: get_credits shows the balance, buy_credits starts a purchase." }
+        : withKey);
       if (problem) return problem;
       if (res.status === 409) return fail(`Conflict: ${detailOf(res)}`, withKey);
       if (res.status >= 400) return fail(`Steps rejected: ${detailOf(res)}`, withKey);
@@ -164,6 +167,62 @@ export function registerRecordTools(server: McpServer, client: TimestampedClient
         out.note = "Keep the receipts. verify_receipt checks one locally; timestamped_verify.py receipt also checks the transaction and its block.";
       }
       return ok(out);
+    },
+  );
+
+  // ---------------------------------------------------------------- get_evidence_pack
+  server.registerTool(
+    "get_evidence_pack",
+    {
+      title: "Get a stream as one evidence file",
+      description:
+        "Fetch an evidence pack for a stream recorded with record_steps (stream_id): one JSON document with the stream's receipts, its signed checkpoint, the service's public key, " +
+        "and the raw transaction, Merkle proof and block header of every anchor that is in a block. Hand it to an auditor, a customer or a court: it checks offline with one open-source file and nothing is fetched from this service. " +
+        "Private metadata is not included. Give file_path to save the pack (an existing file is never overwritten) and get a short summary back; that is the right choice for anything but a small stream. " +
+        "Without file_path the pack itself is returned, limited to the last 20 records unless you set limit. Anchors not yet in a block have no evidence in the pack: fetch it again later.",
+      inputSchema: {
+        stream_id: z.string().regex(/^[A-Za-z0-9._:-]{1,64}$/, "1-64 characters of [A-Za-z0-9._:-]").describe("The stream_id given to record_steps."),
+        file_path: z.string().optional().describe("Where to save the pack on this machine, e.g. ./agent-7-pack.json. Must not exist yet."),
+        from_sequence: z.number().int().min(1).optional().describe("First sequence number in the pack. Default: the last `limit` records."),
+        limit: z.number().int().min(1).max(1000).optional().describe("Most records in the pack (max 1000). Default 1000 with file_path, 20 without."),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
+    async ({ stream_id, file_path, from_sequence, limit }) => {
+      const noKey = needKey();
+      if (noKey) return noKey;
+      if (opts.remote && file_path) return fail("This server is hosted and cannot write files: call again without file_path to get the pack itself.");
+      const res = await client.request("GET", `/streams/${encodeURIComponent(stream_id)}/evidence`, {
+        query: { limit: String(limit ?? (file_path ? 1000 : 20)), from_sequence: from_sequence?.toString() }, timeoutMs: CREATE_TIMEOUT_MS,
+      });
+      if (res.status === 404) return ok({ status: "not_found", stream_id, reason: detailOf(res) });
+      if (res.status !== 200) return apiProblem(res) ?? fail(`Could not fetch the evidence pack: ${detailOf(res)}`);
+      const pack = res.body;
+      if (!Array.isArray(pack?.receipts) || !pack.receipts.length) return fail(`Unexpected response ${res.status}: ${JSON.stringify(pack).slice(0, 300)}`);
+      const seqs: number[] = pack.receipts.map((r: any) => r?.record?.sequence).filter((n: unknown) => typeof n === "number");
+      const txids = new Set<string>(pack.receipts.map((r: any) => r?.anchor?.txid).filter(Boolean));
+      const withEvidence = [...txids].filter((t) => pack.evidence?.[t]).length;
+      const unanchored = pack.receipts.filter((r: any) => !r?.anchor?.txid).length;
+      const keyId: string | null = pack.issuer_key?.key_id ?? null;
+      const out: Record<string, unknown> = {
+        status: unanchored || withEvidence < txids.size ? "incomplete" : "complete",
+        stream_id, records: pack.receipts.length, first_sequence: seqs.length ? Math.min(...seqs) : null, last_sequence: seqs.length ? Math.max(...seqs) : null,
+        has_checkpoint: Boolean(pack.checkpoint), anchors: txids.size, anchors_with_block_evidence: withEvidence, records_not_anchored_yet: unanchored,
+        check: {
+          command: `python3 timestamped_verify.py pack --pack ${file_path ?? "pack.json"} --key-id ${keyId ?? "<key id>"} --offline`,
+          verifier: VERIFIER, format: FORMAT,
+          key_id_note: "Whoever checks the pack should take the key id from somewhere other than the pack (GET /receipt-key, or the website); without it the service signatures and the checkpoint are not checked.",
+        },
+      };
+      if (out.status === "incomplete") out.note = "Some anchors are not in a block yet, so the pack checks as UNCONFIRMED. Fetch it again later.";
+      if (!pack.checkpoint) out.checkpoint_note = "No checkpoint: the pack does not reach the end of the stream, or receipts are not signed.";
+      if (!file_path) return ok({ ...out, pack });
+      try {
+        await writeFile(file_path, JSON.stringify(pack), { flag: "wx" }); // wx: never overwrite
+      } catch (e) {
+        return fail(`Could not save the pack: ${(e as Error).message}`);
+      }
+      return ok({ ...out, saved_to: file_path });
     },
   );
 
