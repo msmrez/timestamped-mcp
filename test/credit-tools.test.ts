@@ -34,9 +34,9 @@ describe("buy_credits", () => {
     expect(calls[0]).toMatchObject({ method: "POST", path: "/credits/invoices", body: { credits: 500, asset_symbol: "BSV" } });
     expect(data).toMatchObject({
       status: "awaiting_payment", invoice_id: "inv_1", credits: 500, price_usd: 5, asset_symbol: "BSV", address: "1Addr", amount_crypto: "0.44115052",
-      expires_at: "2026-12-06T13:30:00", next_step: { tool: "get_invoice", arguments: { invoice_id: "inv_1" } },
+      expires_at: "2026-12-06T13:30:00Z", next_step: { tool: "get_invoice", arguments: { invoice_id: "inv_1" } },
     });
-    expect(data.how_to_pay).toMatch(/exactly.*one payment/);
+    expect(data.how_to_pay).toMatch(/exactly.*one payment.*own network only/);
   });
 
   it("rejects amounts and coins outside the limits before calling the API", async () => {
@@ -58,13 +58,20 @@ describe("buy_credits", () => {
     for (const [answer, text] of [
       [{ status: 400, body: { detail: "LTC is not a coin we accept." } }, /not created: LTC is not/],
       [{ status: 502, body: { detail: "The payment provider could not create the invoice. Try again in a minute." } }, /502/],
-      [{ status: 201, body: { ...INVOICE, address: null } }, /Unexpected response/],
+      [{ status: 201, body: {} }, /Unexpected response/],
     ] as const) {
       const { call } = await connect(() => answer);
       const r = await call("buy_credits", { credits: 500, asset_symbol: "LTC" });
       expect(r.isError).toBe(true);
       expect(r.data.error).toMatch(text);
     }
+  });
+
+  it("an invoice without an address yet is not retried: it points at get_invoice", async () => {
+    const { call } = await connect(() => ({ status: 201, body: { ...INVOICE, amount_crypto: null } }));
+    const r = await call("buy_credits", { credits: 500 });
+    expect(r.isError).toBe(true);
+    expect(r.data).toMatchObject({ invoice_id: "inv_1", next_step: { tool: "get_invoice", arguments: { invoice_id: "inv_1" } }, error: expect.stringContaining("Do not create another") });
   });
 
   it("a request that throws warns that an invoice may exist and that nothing was paid", async () => {
@@ -111,6 +118,31 @@ describe("get_invoice", () => {
     expect(data.note).toMatch(/do not send another/);
   });
 
+  it("cancelled, unknown and expired-with-payment statuses never show an address or a reason to pay", async () => {
+    for (const [over, text] of [
+      [{ status: "cancelled" }, /do not pay this invoice\. If you sent nothing/],
+      [{ status: "underpaid", txid: TX }, /Do not send another payment.*tell your operator/],
+      [{ status: "expired", txid: TX }, /with a payment seen.*Do not send another payment/],
+    ] as const) {
+      const { call } = await connect(() => ({ body: view(over) }));
+      const { data } = await call("get_invoice", { invoice_id: "inv_1" });
+      expect(data.note).toMatch(text);
+      expect(data.address).toBeUndefined();
+      expect(data.next_step).toBeUndefined();
+    }
+  });
+
+  it("near expiry the address is withheld; a seen payment still unpaid two hours after expiry goes to the operator", async () => {
+    const soon = await connect(() => ({ body: view({ expires_at: "1970-01-01T00:04:00Z" }) }));
+    const a = (await soon.call("get_invoice", { invoice_id: "inv_1" })).data;
+    expect(a.address).toBeUndefined();
+    expect(a.note).toMatch(/about to expire/);
+    const stuck = await connect(() => ({ body: view({ txid: TX, expires_at: "1969-12-31T21:00:00Z" }) }));
+    const b = (await stuck.call("get_invoice", { invoice_id: "inv_1" })).data;
+    expect(b.note).toMatch(/Do not pay again.*tell your operator/);
+    expect(b.next_step).toBeUndefined();
+  });
+
   it("a plan invoice is named as such; an unknown one is not_found; a bad id never reaches the API", async () => {
     const plan = await connect(() => ({ body: view({ credits: null, status: "paid" }) }));
     expect((await plan.call("get_invoice", { invoice_id: "inv_1" })).data.note).toMatch(/plan, not for credits/);
@@ -135,7 +167,7 @@ describe("record_steps out of allowance", () => {
 describe("get_evidence_pack", () => {
   const receipts = (txid: string | null) => fx.merkle_batch_of_5.slice(0, 2).map((r: any, i: number) => ({
     ...r, record: { ...r.record, stream_id: "agent-7", sequence: i + 1 }, anchor: { ...r.anchor, txid } }));
-  const pack = (txid: string | null, evidence: Record<string, unknown>) => ({ format: "timestamped-evidence-pack", version: "1.0", stream_id: "agent-7",
+  const pack = (txid: string | null, evidence: Record<string, unknown>) => ({ format: "timestamped.io/evidence-pack", version: "1.0", stream_id: "agent-7",
     receipts: receipts(txid), checkpoint: { head: {} }, issuer_key: { key_id: "k1", public_key_pem: "PEM" }, evidence });
 
   it("saves the pack to a new file and returns a summary with the check command", async () => {
@@ -149,7 +181,13 @@ describe("get_evidence_pack", () => {
     expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(body);
     expect(data).toMatchObject({ status: "complete", records: 2, first_sequence: 1, last_sequence: 2, has_checkpoint: true, anchors: 1, anchors_with_block_evidence: 1, saved_to: file });
     expect(data.pack).toBeUndefined();
-    expect(data.check.command).toContain(`--pack ${file} --key-id k1 --offline`);
+    expect(data.check.command).toContain(`--pack ${JSON.stringify(file)} --key-id k1 --offline`);
+  });
+
+  it("a checkpoint whose own anchor is not in a block makes the pack incomplete", async () => {
+    const body = { ...pack(TX, { [TX]: {} }), checkpoint: { head: {}, anchored: { anchor: { txid: H } } } };
+    const { call } = await connect(() => ({ body }));
+    expect((await call("get_evidence_pack", { stream_id: "agent-7" })).data).toMatchObject({ status: "incomplete", checkpoint_anchor_in_block: false });
   });
 
   it("never overwrites a file", async () => {
@@ -199,6 +237,12 @@ describe("get_proof format", () => {
     const { isError, data } = await call("get_proof", { txid: TX, format: "bump" });
     expect(isError).toBe(false);
     expect(data).toMatchObject({ status: "broadcast", next_step: { tool: "get_proof", arguments: { txid: TX, format: "bump" } } });
+  });
+
+  it("409 through record_id resumes with the record_id", async () => {
+    const { call } = await connect(({ path }) => path.startsWith("/timestamp/status/") ? { body: { status: "completed", txid: TX } } : { status: 409, body: { detail: "No BUMP yet" } });
+    const { data } = await call("get_proof", { record_id: 7, format: "beef" });
+    expect(data.next_step).toEqual({ tool: "get_proof", arguments: { record_id: 7, format: "beef" } });
   });
 
   it("is refused with url_record_id", async () => {

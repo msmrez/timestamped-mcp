@@ -152,7 +152,7 @@ Each stamp (`stamp_hash`, `stamp_url`) is a real transaction and counts against 
 
 ### Buying credits
 
-An agent can top up by itself. `buy_credits` asks the API for an invoice and returns an address, an exact amount and an expiry time. This server holds no wallet and never pays: the agent pays with a wallet tool it already has, or passes the invoice to its operator. The exact amount must arrive in one payment before the invoice expires. `get_invoice` then reports `pending` until the payment has enough confirmations, and `paid` once the credits are on the account. A payment that confirms after the expiry is still credited, so an invoice must never be paid twice. An account can have three unpaid credit invoices at a time.
+An agent can top up by itself. `buy_credits` asks the API for an invoice and returns an address, an exact amount and an expiry time. This server holds no wallet and never pays: the agent pays with a wallet tool it already has, or passes the invoice to its operator. The exact amount must arrive in one payment before the invoice expires. `get_invoice` then reports `pending` until the payment has enough confirmations, and `paid` once the credits are on the account. The service keeps checking an invoice for 48 hours, and a payment that confirms late is normally still credited, so an invoice must never be paid twice. Pay on the coin's own network only: a BSV address also looks valid to a BTC wallet. An account can have three unpaid credit invoices at a time.
 
 ## Development
 

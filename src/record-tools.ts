@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { type ApiResponse, type TimestampedClient, detailOf } from "./client.js";
@@ -182,7 +183,7 @@ export function registerRecordTools(server: McpServer, client: TimestampedClient
         "Without file_path the pack itself is returned, limited to the last 20 records unless you set limit. Anchors not yet in a block have no evidence in the pack: fetch it again later.",
       inputSchema: {
         stream_id: z.string().regex(/^[A-Za-z0-9._:-]{1,64}$/, "1-64 characters of [A-Za-z0-9._:-]").describe("The stream_id given to record_steps."),
-        file_path: z.string().optional().describe("Where to save the pack on this machine, e.g. ./agent-7-pack.json. Must not exist yet."),
+        file_path: z.string().optional().describe("Where to save the pack on the machine this server runs on; give an absolute path (a relative one is taken from the server's working directory). Must not exist yet."),
         from_sequence: z.number().int().min(1).optional().describe("First sequence number in the pack. Default: the last `limit` records."),
         limit: z.number().int().min(1).max(1000).optional().describe("Most records in the pack (max 1000). Default 1000 with file_path, 20 without."),
       },
@@ -201,28 +202,31 @@ export function registerRecordTools(server: McpServer, client: TimestampedClient
       if (!Array.isArray(pack?.receipts) || !pack.receipts.length) return fail(`Unexpected response ${res.status}: ${JSON.stringify(pack).slice(0, 300)}`);
       const seqs: number[] = pack.receipts.map((r: any) => r?.record?.sequence).filter((n: unknown) => typeof n === "number");
       const txids = new Set<string>(pack.receipts.map((r: any) => r?.anchor?.txid).filter(Boolean));
+      const cpTxid: string | null = pack.checkpoint?.anchored?.anchor?.txid ?? null;
+      const cpWaiting = Boolean(pack.checkpoint?.anchored) && !(cpTxid && pack.evidence?.[cpTxid]);
+      const saveTo = file_path ? resolve(file_path) : null;
       const withEvidence = [...txids].filter((t) => pack.evidence?.[t]).length;
       const unanchored = pack.receipts.filter((r: any) => !r?.anchor?.txid).length;
       const keyId: string | null = pack.issuer_key?.key_id ?? null;
       const out: Record<string, unknown> = {
-        status: unanchored || withEvidence < txids.size ? "incomplete" : "complete",
+        status: unanchored || withEvidence < txids.size || cpWaiting ? "incomplete" : "complete",
         stream_id, records: pack.receipts.length, first_sequence: seqs.length ? Math.min(...seqs) : null, last_sequence: seqs.length ? Math.max(...seqs) : null,
-        has_checkpoint: Boolean(pack.checkpoint), anchors: txids.size, anchors_with_block_evidence: withEvidence, records_not_anchored_yet: unanchored,
+        has_checkpoint: Boolean(pack.checkpoint), anchors: txids.size, anchors_with_block_evidence: withEvidence, records_not_anchored_yet: unanchored, checkpoint_anchor_in_block: pack.checkpoint?.anchored ? !cpWaiting : null,
         check: {
-          command: `python3 timestamped_verify.py pack --pack ${file_path ?? "pack.json"} --key-id ${keyId ?? "<key id>"} --offline`,
+          command: `python3 timestamped_verify.py pack --pack ${saveTo ? JSON.stringify(saveTo) : "pack.json"} --key-id ${keyId ?? "<key id>"} --offline`,
           verifier: VERIFIER, format: FORMAT,
           key_id_note: "Whoever checks the pack should take the key id from somewhere other than the pack (GET /receipt-key, or the website); without it the service signatures and the checkpoint are not checked.",
         },
       };
-      if (out.status === "incomplete") out.note = "Some anchors are not in a block yet, so the pack checks as UNCONFIRMED. Fetch it again later.";
+      if (out.status === "incomplete") out.note = "Some anchors are not in a block yet, so the pack checks as UNCONFIRMED. Fetch it again later (a record whose anchor failed never gets one; get_receipt shows that).";
       if (!pack.checkpoint) out.checkpoint_note = "No checkpoint: the pack does not reach the end of the stream, or receipts are not signed.";
-      if (!file_path) return ok({ ...out, pack });
+      if (!saveTo) return ok({ ...out, pack });
       try {
-        await writeFile(file_path, JSON.stringify(pack), { flag: "wx" }); // wx: never overwrite
+        await writeFile(saveTo, JSON.stringify(pack), { flag: "wx" }); // wx: never overwrite
       } catch (e) {
         return fail(`Could not save the pack: ${(e as Error).message}`);
       }
-      return ok({ ...out, saved_to: file_path });
+      return ok({ ...out, saved_to: saveTo });
     },
   );
 
