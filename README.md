@@ -93,6 +93,8 @@ To check without trusting our server, use `get_proof`. It returns the raw transa
 1. Create an API key at <https://timestamped.io/settings/api-keys>. You only need it for recording and stamping; verifying works without one.
 2. Add the server to your client using one of the configs below.
 
+The server is also listed in the [official MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.msmrez/timestamped-mcp) as `io.github.msmrez/timestamped-mcp`, so clients that browse the registry can install it from there.
+
 ### Claude Code
 
 ```bash
@@ -143,6 +145,17 @@ Use `~/.cursor/mcp.json` for all projects, or `.cursor/mcp.json` in a single pro
 Each stamp (`stamp_hash`, `stamp_url`) is a real transaction and counts against your plan's daily file-stamp quota, and so does each step recorded with `single`. Steps recorded with `merkle` (the default) do not use the daily quota: they come out of your plan's monthly agent-receipt allowance (Free 5,000, Developer 200,000, Team 1,000,000 a calendar month). Past the allowance, prepaid credits pay: one credit per 100 Merkle steps, rounded up per call. With neither, the call fails with 429.
 
 ## Development
+
+### Releasing (npm + MCP Registry)
+
+The registry stores only metadata and points to the npm package, so publish to npm first. `name` in `server.json` must equal `mcpName` in `package.json`, and both versions must match the npm release.
+
+```bash
+npm publish                 # runs build + tests first (prepublishOnly)
+mcp-publisher login github  # device flow, as the msmrez GitHub account
+mcp-publisher publish       # reads server.json
+curl "https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.msmrez/timestamped-mcp"
+```
 
 ```bash
 npm install
