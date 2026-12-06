@@ -3,7 +3,7 @@ import type { TimestampedClient } from "./client.js";
 import { registerRecordTools } from "./record-tools.js";
 import { type ToolOptions, registerTools } from "./tools.js";
 
-export const VERSION = "0.2.2";
+export const VERSION = "0.2.3";
 
 /** Transport-agnostic server: stdio today (index.ts), HTTP later, same tools. */
 export function createServer(client: TimestampedClient, opts?: ToolOptions): McpServer {

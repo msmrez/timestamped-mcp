@@ -1,0 +1,39 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.msmrez/timestamped-mcp",
+  "title": "Timestamped",
+  "description": "Verifiable receipts for AI agents: prove what an agent saw, did and agreed to, checkable by anyone.",
+  "websiteUrl": "https://timestamped.io/developers",
+  "repository": {
+    "url": "https://github.com/msmrez/timestamped-mcp",
+    "source": "github"
+  },
+  "version": "0.2.3",
+  "packages": [
+    {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "timestamped-mcp",
+      "version": "0.2.3",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "TIMESTAMPED_API_KEY",
+          "description": "API key from https://timestamped.io/settings/api-keys. Needed to record and stamp; verifying receipts works without it.",
+          "isRequired": false,
+          "isSecret": true,
+          "format": "string"
+        },
+        {
+          "name": "TIMESTAMPED_API_URL",
+          "description": "API base URL. Defaults to https://timestamped.io/api/v1.",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string"
+        }
+      ]
+    }
+  ]
+}
