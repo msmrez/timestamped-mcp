@@ -199,9 +199,10 @@ export function registerRecordTools(server: McpServer, client: TimestampedClient
         // The request may have reached the API and been paid for: look before asking again.
         return fail(`Request failed: ${(e as Error).message}. It may have gone through: call get_receipt first, and call reanchor_batch again only if the records are still failed.`, { ...ids, next_step });
       }
-      const problem = apiProblem(res, ids);
+      // A 5xx may have queued some anchors and given back what paid for the rest: look before asking again.
+      const problem = apiProblem(res, res.status >= 500 ? { ...ids, next_step } : ids);
       if (problem) return problem;
-      if (res.status === 409) return ok({ status: "nothing_failed", ...ids, reason: detailOf(res), next_step });
+      if (res.status === 409) return ok({ status: "nothing_failed", ...ids, reason: detailOf(res), note: "Nothing to anchor again; do not call reanchor_batch for this batch again unless get_receipt shows a new failure.", next_step });
       if (res.status === 404) return ok({ status: "not_found", ...ids, reason: detailOf(res) });
       if (res.status >= 400) return fail(`Rejected: ${detailOf(res)}`, ids);
 
