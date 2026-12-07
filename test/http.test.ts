@@ -43,7 +43,7 @@ describe("hosted MCP over HTTP", () => {
     const alice = await connect(url, "ts_alice");
     const bob = await connect(url, "ts_bob");
     const names = (await alice.listTools()).tools.map((t) => t.name).sort();
-    expect(names).toEqual(["buy_credits", "check_url_changed", "get_credits", "get_evidence_pack", "get_invoice", "get_proof", "get_receipt", "record_steps", "stamp_hash", "stamp_url", "verify_receipt", "verify_stamp"]);
+    expect(names).toEqual(["buy_credits", "check_url_changed", "get_credits", "get_evidence_pack", "get_invoice", "get_proof", "get_receipt", "reanchor_batch", "record_steps", "stamp_hash", "stamp_url", "verify_receipt", "verify_stamp"]);
     await alice.callTool({ name: "verify_stamp", arguments: { txid: "b".repeat(64), sha256: H } });
     await bob.callTool({ name: "verify_stamp", arguments: { txid: "b".repeat(64), sha256: H } });
     expect(new Set(keys)).toEqual(new Set(["Bearer ts_alice", "Bearer ts_bob"]));

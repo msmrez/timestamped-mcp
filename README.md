@@ -5,7 +5,7 @@ An MCP server that gives AI agents **independent, verifiable receipts** for what
 When an agent reads a page, accepts a quote or produces a document, the record usually ends up in logs that the operator controls and can edit. This server lets the agent anchor that record with [Timestamped.io](https://timestamped.io) as a public blockchain transaction. The operator can't quietly edit or backdate a transaction after the fact, and anyone can check it on the public chain.
 
 What it does:
-- **Record agent steps** (`record_steps`, `get_receipt`, `verify_receipt`): log each thing the agent saw, did or agreed to, with private metadata and an ordered stream, and keep a receipt per step that verifies offline.
+- **Record agent steps** (`record_steps`, `get_receipt`, `reanchor_batch`, `verify_receipt`): log each thing the agent saw, did or agreed to, with private metadata and an ordered stream, and keep a receipt per step that verifies offline.
 - **Stamp single items** (`stamp_hash`, `stamp_url`, `check_url_changed`, `verify_stamp`, `get_proof`): timestamp one file, hash or web page.
 - **Hand over evidence** (`get_evidence_pack`, `get_proof` with `format`): a whole stream as one file that checks offline, or a proof as a BUMP or BEEF for a BSV wallet.
 - **Pay for itself** (`get_credits`, `buy_credits`, `get_invoice`): read the credit balance and buy more with BSV, BCH, BTC or LTC.
@@ -16,6 +16,7 @@ What it does:
 |---|---|---|
 | `record_steps` | Record one or more agent steps (a SHA-256, or text/JSON content hashed locally), each with optional private metadata and a stream position. Returns one receipt per step. | yes |
 | `get_receipt` | Fetch the receipts of a batch (`batch_id`) or one record (`record_id`), with the txid once broadcast. Also resumes a `pending` result. | yes |
+| `reanchor_batch` | Broadcast the failed anchors of a batch again (`batch_id`). The records and their place in a stream stay the same. It is paid for again, like a new batch. | yes |
 | `get_evidence_pack` | Fetch a stream (`stream_id`) as one evidence pack: receipts, signed checkpoint, public key and the block evidence of every mined anchor. Saves it to `file_path`, or returns a small pack inline. | yes |
 | `verify_receipt` | Check a receipt locally, without any server: digest, metadata commitment, Merkle path, and optionally the content. Does not check the chain (see below). | no |
 | `stamp_hash` | Timestamp a SHA-256 or a local file. The file is hashed locally and never uploaded. Private by default. | yes |
@@ -145,7 +146,7 @@ Use `~/.cursor/mcp.json` for all projects, or `.cursor/mcp.json` in a single pro
 
 | Variable | Default | |
 |---|---|---|
-| `TIMESTAMPED_API_KEY` | (unset) | Required for `record_steps`, `get_receipt`, `stamp_hash` and `stamp_url` |
+| `TIMESTAMPED_API_KEY` | (unset) | Required for `record_steps`, `get_receipt`, `reanchor_batch`, `stamp_hash` and `stamp_url` |
 | `TIMESTAMPED_API_URL` | `https://timestamped.io/api/v1` | Point it at another deployment |
 
 Each stamp (`stamp_hash`, `stamp_url`) is a real transaction and counts against your plan's daily file-stamp quota, and so does each step recorded with `single`. Steps recorded with `merkle` (the default) do not use the daily quota: they come out of your plan's monthly agent-receipt allowance (Free 5,000, Developer 200,000, Team 1,000,000 a calendar month). Past the allowance, prepaid credits pay: one credit per 100 Merkle steps, rounded up per call. With neither, the call fails with 429.

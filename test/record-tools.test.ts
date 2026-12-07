@@ -153,7 +153,7 @@ describe("get_receipt", () => {
     const { data } = await call("get_receipt", { batch_id: BATCH, wait_seconds: 0 });
     expect(data.state).toBe("failed"); // the API's overall state
     expect(data).toMatchObject({ status: "pending", next_step: { tool: "get_receipt", arguments: { batch_id: BATCH } } });
-    expect(data.failed_note).toMatch(/NEW idempotency_key/);
+    expect(data.failed_note).toMatch(/reanchor_batch/);
   });
 
   it("partly failed once nothing is pending", async () => {
@@ -262,5 +262,46 @@ describe("verify_receipt", () => {
     expect((await call("verify_receipt", { receipt: { format: "other" } })).data).toMatchObject({ locally_consistent: false, reason: expect.stringContaining("receipt 1.0") });
     expect((await call("verify_receipt", { receipt: "{not json" })).isError).toBe(true);
     expect((await call("verify_receipt", { receipt: fx.single_plain, content: "a", sha256: H })).isError).toBe(true);
+  });
+});
+
+describe("reanchor_batch", () => {
+  it("posts to the batch's reanchor path and returns the records pending with the resume call", async () => {
+    const { call, calls } = await connect(() => ({ status: 202, body: batchView(["pending", "anchored"], TX) }));
+    const { isError, data } = await call("reanchor_batch", { batch_id: BATCH });
+    expect(isError).toBe(false);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ method: "POST", path: `/timestamp/batch/${BATCH}/reanchor`, auth: "Bearer tsk_test" });
+    expect(data).toMatchObject({ status: "pending", batch_id: BATCH, next_step: { tool: "get_receipt", arguments: { batch_id: BATCH } } });
+    expect(data.records).toHaveLength(2);
+  });
+
+  it("nothing failed (409) is an answer, not an error: a retry after a lost reply lands here", async () => {
+    const { call } = await connect(() => ({ status: 409, body: { detail: "no record of this batch has a failed anchor" } }));
+    const { isError, data } = await call("reanchor_batch", { batch_id: BATCH });
+    expect(isError).toBe(false);
+    expect(data).toMatchObject({ status: "nothing_failed", next_step: { tool: "get_receipt", arguments: { batch_id: BATCH } } });
+  });
+
+  it("not covered (429 without Retry-After) points to the credit tools", async () => {
+    const { call } = await connect(() => ({ status: 429, body: { detail: "monthly agent-record allowance (100) does not leave room" } }));
+    const { isError, data } = await call("reanchor_batch", { batch_id: BATCH });
+    expect(isError).toBe(true);
+    expect(data).toMatchObject({ status: "limit_reached", batch_id: BATCH });
+    expect(data.hint).toMatch(/buy_credits/);
+  });
+
+  it("a request that throws says to look with get_receipt before asking again", async () => {
+    const { call } = await connect(() => { throw new Error("socket hang up"); });
+    const { isError, data } = await call("reanchor_batch", { batch_id: BATCH });
+    expect(isError).toBe(true);
+    expect(data.error).toMatch(/get_receipt first/);
+    expect(data.next_step).toEqual({ tool: "get_receipt", arguments: { batch_id: BATCH } });
+  });
+
+  it("needs an API key and makes no request without one", async () => {
+    const { call, calls } = await connect(() => ({ status: 202, body: {} }), { apiKey: null });
+    expect((await call("reanchor_batch", { batch_id: BATCH })).isError).toBe(true);
+    expect(calls).toHaveLength(0);
   });
 });

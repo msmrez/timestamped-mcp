@@ -29,7 +29,7 @@ function summarize(records: ReturnType<typeof recordView>[], resume: Record<stri
     : records.every((r) => r.state === "confirmed") ? "confirmed" : "broadcast";
   const out: Record<string, unknown> = { status };
   if (pending) out.next_step = { tool: "get_receipt", arguments: resume };
-  if (failed) out.failed_note = "Failed records are not anchored and their quota is given back; record them again with record_steps and a NEW idempotency_key.";
+  if (failed) out.failed_note = "Failed records are not anchored and what paid for them is given back. Once nothing is pending, reanchor_batch broadcasts the failed anchors of the batch again (it is paid for again, like a new batch); the records and their place in a stream stay the same.";
   return out;
 }
 
@@ -168,6 +168,47 @@ export function registerRecordTools(server: McpServer, client: TimestampedClient
         out.note = "Keep the receipts. verify_receipt checks one locally; timestamped_verify.py receipt also checks the transaction and its block.";
       }
       return ok(out);
+    },
+  );
+
+  // ---------------------------------------------------------------- reanchor_batch
+  server.registerTool(
+    "reanchor_batch",
+    {
+      title: "Anchor a failed batch again",
+      description:
+        "For a batch whose records have status failed or partly_failed in get_receipt: broadcast the failed anchors again. " +
+        "The records, their digests and their sequence numbers stay the same, so a gap the failure left in a stream closes once the new anchor is in a block. " +
+        "It is paid for again like a new batch (the failure gave the first payment back): a merkle batch from the monthly agent-receipt allowance or prepaid credits, each failed single record from the daily transaction quota or credits. " +
+        "Returns at once with the records pending; call get_receipt (the returned next_step) for the receipts with their new txid, and replace receipts saved earlier. " +
+        "If nothing in the batch has failed, it changes nothing and says so. Do not use record_steps to repeat failed records: that makes new records and leaves the gap open.",
+      inputSchema: {
+        batch_id: z.string().uuid().describe("batch_id returned by record_steps."),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    },
+    async ({ batch_id }) => {
+      const noKey = needKey();
+      if (noKey) return noKey;
+      const ids = { batch_id };
+      const next_step = { tool: "get_receipt", arguments: ids };
+      let res: ApiResponse;
+      try {
+        res = await client.request("POST", `/timestamp/batch/${batch_id}/reanchor`, { timeoutMs: CREATE_TIMEOUT_MS });
+      } catch (e) {
+        // The request may have reached the API and been paid for: look before asking again.
+        return fail(`Request failed: ${(e as Error).message}. It may have gone through: call get_receipt first, and call reanchor_batch again only if the records are still failed.`, { ...ids, next_step });
+      }
+      const problem = apiProblem(res, ids);
+      if (problem) return problem;
+      if (res.status === 409) return ok({ status: "nothing_failed", ...ids, reason: detailOf(res), next_step });
+      if (res.status === 404) return ok({ status: "not_found", ...ids, reason: detailOf(res) });
+      if (res.status >= 400) return fail(`Rejected: ${detailOf(res)}`, ids);
+
+      const b = res.body;
+      if (!Array.isArray(b?.records) || !b.records.length) return fail(`Unexpected response ${res.status}: ${JSON.stringify(b)}`, { ...ids, next_step });
+      const records = b.records.map(recordView);
+      return ok({ ...summarize(records, ids), batch_id: b.batch_id, method: b.method, size: b.size, state: b.state, root: b.root ?? null, records });
     },
   );
 
