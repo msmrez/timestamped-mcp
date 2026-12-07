@@ -1,0 +1,90 @@
+name: Publish to MCP Registry
+
+# Lists a new version in the official MCP Registry without a manual device-code login.
+# Runs when server.json changes on master (or by hand). It waits until that version is on
+# npm, skips if the registry already has it, then publishes with GitHub OIDC.
+on:
+  push:
+    branches: [master]
+    paths: [server.json]
+  workflow_dispatch:
+
+concurrency:
+  group: mcp-registry-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write # GitHub OIDC login to the registry
+      contents: read
+    env:
+      MCP_PUBLISHER_VERSION: v1.8.21
+      SERVER_NAME: io.github.msmrez/timestamped-mcp
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Read and check versions
+        id: v
+        run: |
+          set -euo pipefail
+          server=$(jq -r '.version' server.json)
+          pkg=$(jq -r '.packages[0].version' server.json)
+          npmpkg=$(jq -r '.version' package.json)
+          if [ "$server" != "$pkg" ] || [ "$server" != "$npmpkg" ]; then
+            echo "::error::Versions differ: server.json=$server, server.json package=$pkg, package.json=$npmpkg"
+            exit 1
+          fi
+          echo "version=$server" >> "$GITHUB_OUTPUT"
+
+      - name: Skip if the registry already has this version
+        id: have
+        run: |
+          set -euo pipefail
+          found=$(curl -fsS "https://registry.modelcontextprotocol.io/v0.1/servers?search=${SERVER_NAME}" \
+            | jq -r --arg n "$SERVER_NAME" --arg v "${{ steps.v.outputs.version }}" \
+              '[.servers[] | select(.server.name == $n and .server.version == $v)] | length')
+          echo "found=$found" >> "$GITHUB_OUTPUT"
+          [ "$found" = "0" ] || echo "Registry already lists ${{ steps.v.outputs.version }}; nothing to do."
+
+      - name: Wait for the version on npm (up to 30 minutes)
+        if: steps.have.outputs.found == '0'
+        run: |
+          set -euo pipefail
+          v="${{ steps.v.outputs.version }}"
+          for i in $(seq 1 60); do
+            if [ "$(npm view "timestamped-mcp@$v" version 2>/dev/null)" = "$v" ]; then
+              echo "timestamped-mcp@$v is on npm."; exit 0
+            fi
+            echo "Waiting for timestamped-mcp@$v on npm ($i/60)..."; sleep 30
+          done
+          echo "::error::timestamped-mcp@$v never appeared on npm. Run npm publish, then re-run this workflow."
+          exit 1
+
+      - name: Install cosign
+        if: steps.have.outputs.found == '0'
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+
+      - name: Download and verify mcp-publisher
+        if: steps.have.outputs.found == '0'
+        run: |
+          set -euo pipefail
+          archive="mcp-publisher_linux_amd64.tar.gz"
+          base="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl -fsSL -o "$archive" "$base/$archive"
+          curl -fsSL -o "$archive.sigstore.json" "$base/$archive.sigstore.json"
+          cosign verify-blob \
+            --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "$archive"
+          tar xzf "$archive" mcp-publisher
+
+      - name: Log in with GitHub OIDC
+        if: steps.have.outputs.found == '0'
+        run: ./mcp-publisher login github-oidc
+
+      - name: Publish
+        if: steps.have.outputs.found == '0'
+        run: ./mcp-publisher publish

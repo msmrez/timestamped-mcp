@@ -161,8 +161,19 @@ An agent can top up by itself. `buy_credits` asks the API for an invoice and ret
 
 The registry stores only metadata and points to the npm package, so publish to npm first. `name` in `server.json` must equal `mcpName` in `package.json`, and both versions must match the npm release.
 
+1. Bump the version in `package.json`, both places in `server.json`, and `src/server.ts`.
+2. Run `npm publish`, which runs build and tests first (prepublishOnly).
+3. Push to `master`. The [Publish to MCP Registry](.github/workflows/publish-mcp-registry.yml) workflow:
+   - sees that `server.json` changed;
+   - checks that the versions match;
+   - waits until the version is on npm;
+   - publishes it to the registry with GitHub OIDC.
+
+   You don't need to log in. If the registry already lists that version, the workflow does nothing. You can also run it by hand from the Actions tab.
+
+To publish by hand instead, for example if the workflow fails:
+
 ```bash
-npm publish                 # runs build + tests first (prepublishOnly)
 mcp-publisher login github  # device flow, as the msmrez GitHub account
 mcp-publisher publish       # reads server.json
 curl "https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.msmrez/timestamped-mcp"
