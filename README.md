@@ -54,7 +54,7 @@ Call `record_steps` once per step, or once for a batch of steps. Each step is an
 - **Retries:** every call sends an `Idempotency-Key` header, which is your `idempotency_key` or a generated one, and returns it. If a call fails or times out, repeat it with the same key and the same steps. The server then returns the existing batch instead of recording, and charging, twice.
 - **Streams:** records with the same `stream_id` form a hash chain (sequence 1, 2, 3, ..., each linked to the previous digest). Pass `sequence` to fail with a conflict if the stream has moved on.
   - Records removed from the *end* of a stream can't be detected from the chain alone, so keep the latest receipt.
-- **Keep every receipt.** It holds everything needed to verify the record later without Timestamped's help.
+- **Keep every receipt.** It holds almost everything needed to verify the record later without Timestamped's help: the check also needs a block explorer or a block header, and the service's key id for the signature.
 
 ### Privacy, in plain terms
 
