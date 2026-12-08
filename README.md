@@ -178,6 +178,12 @@ npx @modelcontextprotocol/inspector --cli node dist/index.js --method tools/list
 - `src/server.ts` builds a transport-agnostic `McpServer` from `src/tools.ts` (stamps) and `src/record-tools.ts` (agent records). `src/receipt.ts` holds the offline receipt checks.
 - `src/index.ts` only wires it to stdio, so a remote (HTTP) transport can reuse the same tools unchanged.
 
+## Directory listing
+
+[![msmrez/timestamped-mcp MCP server](https://glama.ai/mcp/servers/msmrez/timestamped-mcp/badges/score.svg)](https://glama.ai/mcp/servers/msmrez/timestamped-mcp)
+
+The server is listed on [Glama](https://glama.ai/mcp/servers/msmrez/timestamped-mcp), where you can browse its tools. It is also in the official MCP Registry as `io.github.msmrez/timestamped-mcp`.
+
 ## License
 
 MIT
