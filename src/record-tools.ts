@@ -64,10 +64,14 @@ export function registerRecordTools(server: McpServer, client: TimestampedClient
           .describe("merkle: one transaction anchors a Merkle root of all steps (cheaper). single: one transaction per step."),
         idempotency_key: z.string().regex(/^[\x21-\x7e]{1,100}$/, "1-100 printable ASCII characters, no spaces").optional()
           .describe("Reuse the key returned by an earlier call to retry it safely. Generated when omitted."),
+        observe_source: z.boolean().optional()
+          .describe("true: ask the service to state, under its own signature, the public IP address this request reached it from (receipt.observed, proof-format section 10.15). " +
+            "It is the address of the machine this MCP server runs on as the service sees it; a proxy, gateway or VPN shows as itself. The service stores that address with the batch. " +
+            "It is the service's own statement, not fixed by a block. The call is refused if the request does not reach the service from a public address. Leave out when not needed."),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
-    async ({ steps, method, idempotency_key }) => {
+    async ({ steps, method, idempotency_key, observe_source }) => {
       const noKey = needKey();
       if (noKey) return noKey;
       const items: Record<string, unknown>[] = [];
@@ -85,7 +89,9 @@ export function registerRecordTools(server: McpServer, client: TimestampedClient
       let res: ApiResponse;
       try {
         res = await client.request("POST", "/timestamp/batch", {
-          json: { items, method }, headers: { "Idempotency-Key": key }, timeoutMs: CREATE_TIMEOUT_MS,
+          // sent only when asked: a request without it is the same request it always was (also for a retry's fingerprint)
+          json: observe_source === true ? { items, method, observe_source: true } : { items, method },
+          headers: { "Idempotency-Key": key }, timeoutMs: CREATE_TIMEOUT_MS,
         });
       } catch (e) {
         return fail(`Request failed (${(e as Error).message}). The steps may have been recorded anyway: call record_steps again ` +
@@ -336,7 +342,13 @@ export function registerRecordTools(server: McpServer, client: TimestampedClient
         notChecked.push("the private metadata: the receipt has a metadata commitment but not the metadata itself");
       }
       if (Array.isArray(rc.fields) && rc.fields.some((f: any) => f?.name === "@signer" && "value" in f)) {
-        notChecked.push("the agent's own signature in the @signer field (proof-format section 10.12): the offline verifier checks it");
+        notChecked.push("the agent's own signature in the @signer field (proof-format section 10.12): the offline verifier checks it, and it shows who signed only together with the recorded content");
+      }
+      if (Array.isArray(rc.fields) && rc.fields.some((f: any) => f?.name === "@direct-signer" && "value" in f)) {
+        notChecked.push("the direct signature in the @direct-signer field (proof-format section 10.16): the offline verifier checks it");
+      }
+      if (rc.observed !== undefined && rc.observed !== null) {
+        notChecked.push("the observed source address in observed (section 10.15): it is the service's own statement and needs the service's public key, which this tool does not take");
       }
       if (rc.record.stream_id) {
         notChecked.push("the links to other records of the stream (pass all of the stream's receipts to the offline verifier)");

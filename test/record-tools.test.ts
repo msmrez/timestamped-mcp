@@ -24,6 +24,20 @@ function batchView(states: string[], txid: string | null = null) {
 }
 
 describe("record_steps", () => {
+  it("asks for the observed source address only when told to, and says the statement is not checked here", async () => {
+    const view = batchView(["pending"]);
+    view.records[0].receipt.observed = { source_address: "2001:db8::7", key_id: "0123456789abcdef", signature: "00" };
+    const { call, calls } = await connect(() => ({ status: 202, body: view }));
+    await call("record_steps", { steps: [{ sha256: H }] });
+    await call("record_steps", { steps: [{ sha256: H }], observe_source: false });
+    const asked = await call("record_steps", { steps: [{ sha256: H }], observe_source: true });
+    expect(calls.map((c) => "observe_source" in (c.body as object))).toEqual([false, false, true]);
+    expect((calls[2].body as { observe_source: unknown }).observe_source).toBe(true);
+    expect(JSON.stringify(asked.data)).toContain("2001:db8::7"); // the receipt is handed over as the service sent it
+    const checked = await call("verify_receipt", { receipt: view.records[0].receipt });
+    expect(JSON.stringify(checked.data)).toContain("the observed source address in observed (section 10.15)");
+  });
+
   it("hashes content locally, sends metadata and stream fields, and returns receipts with next_step", async () => {
     const { call, calls } = await connect(() => ({ status: 202, body: batchView(["pending", "pending"]) }));
     const { isError, data } = await call("record_steps", {

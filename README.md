@@ -14,7 +14,7 @@ What it does:
 
 | Tool | Use it to | Needs API key |
 |---|---|---|
-| `record_steps` | Record one or more agent steps (a SHA-256, or text/JSON content hashed locally), each with optional private metadata and a stream position. Returns one receipt per step. | yes |
+| `record_steps` | Record one or more agent steps (a SHA-256, or text/JSON content hashed locally), each with optional private metadata and a stream position. Returns one receipt per step. With `observe_source: true` the service also states, under its signature, the public address the request came from (its own statement; the address is stored). | yes |
 | `get_receipt` | Fetch the receipts of a batch (`batch_id`) or one record (`record_id`), with the txid once broadcast. Also resumes a `pending` result. | yes |
 | `reanchor_batch` | Broadcast the failed anchors of a batch again (`batch_id`). The records and their place in a stream stay the same. It is paid for again, like a new batch. | yes |
 | `get_evidence_pack` | Fetch a stream (`stream_id`) as one evidence pack: receipts, signed checkpoint, public key and the block evidence of every mined anchor. Saves it to `file_path`, or returns a small pack inline. | yes |
