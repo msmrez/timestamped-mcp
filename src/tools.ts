@@ -112,7 +112,7 @@ export function registerTools(server: McpServer, client: TimestampedClient, opts
         "Create an independent, tamper-evident timestamp (a BSV blockchain transaction) proving that a piece of data existed at this moment. " +
         "Use it to keep a receipt of what you produced, received, or agreed to: a generated report, a downloaded document, a contract or quote you are about to accept, a log of your actions. " +
         "Pass either a SHA-256 hex digest or a local file path; files are hashed locally and never uploaded. " +
-        "Default visibility 'private' puts nothing identifying on-chain and returns a proof_blob that is the ONLY way to prove the stamp later: store it with the data. " +
+        "Default visibility 'private' puts nothing identifying on-chain and returns a proof_blob that is needed to prove the stamp later: store it with the data (the account that made the stamp can also fetch it again from the stamp's record). " +
         "'public' puts the hash (and optional public_metadata) on-chain so anyone can look it up by hash. " +
         "Costs one transaction from the account's daily quota.",
       inputSchema: {
@@ -154,13 +154,13 @@ export function registerTools(server: McpServer, client: TimestampedClient, opts
       if (created.status >= 400) return fail(`Timestamp rejected: ${detailOf(created)}`);
 
       const b = created.body;
-      // proof_blob only exists in this response: every result below must carry it.
+      // The caller should not have to fetch proof_blob again: every result below carries it.
       const base: Record<string, unknown> = { sha256: hash, visibility, record_id: b.record_id };
       if (visibility === "private") {
         Object.assign(base, {
           proof_blob: b.proof_blob,
           derived_address: b.derived_address,
-          proof_blob_warning: "Store proof_blob with the data. It cannot be recovered; without it this private stamp cannot be proven.",
+          proof_blob_warning: "Store proof_blob with the data: this private stamp cannot be checked without it. The account that made the stamp can fetch it again from the stamp's record; nobody else can.",
         });
       }
 

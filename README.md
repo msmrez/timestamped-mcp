@@ -59,7 +59,7 @@ Call `record_steps` once per step, or once for a batch of steps. Each step is an
 ### Privacy, in plain terms
 
 - **`stamp_hash` with `visibility: "private"`** (the default) puts nothing identifying on-chain. It returns a `proof_blob`.
-  - The `proof_blob` is the *only* way to prove the stamp later, so store it with the data.
+  - The `proof_blob` is needed to prove the stamp later, so store it with the data. The account that made the stamp can fetch it again from the stamp's record; nobody else can.
 - **`stamp_hash` with `visibility: "public"`** puts the hash, and any `public_metadata`, on-chain where anyone can read it.
 - **`stamp_url` writes the URL itself on-chain in plain text in every privacy mode.**
   - Don't stamp URLs that contain tokens, session ids or personal data.
