@@ -1,6 +1,6 @@
-import { createHash, randomUUID } from "node:crypto";
-import { writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { type ApiResponse, type TimestampedClient, detailOf } from "./client.js";
@@ -12,6 +12,18 @@ import {
 const VERIFIER = "https://timestamped.io/verifier/timestamped_verify.py";
 const FORMAT = "https://timestamped.io/verifier/proof-format.md";
 const sha256Text = (s: string) => createHash("sha256").update(s, "utf8").digest("hex");
+
+/** A run or step document as written before hashing (proof-format 10.17): sorted keys, no spaces. Its UTF-8 bytes are what is recorded. */
+export function canonDocument(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonDocument).join(",")}]`;
+  if (value && typeof value === "object") {
+    const o = value as Record<string, unknown>;
+    return `{${Object.keys(o).sort().map((k) => `${JSON.stringify(k)}:${canonDocument(o[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+const utcNow = () => new Date().toISOString().replace(/\.\d+Z$/, "Z");
+const NAME = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 
 /** One record of a batch or GET /records/{id}, as the tools return it. */
 function recordView(r: any) {
@@ -37,6 +49,36 @@ export function registerRecordTools(server: McpServer, client: TimestampedClient
   const pollMs = opts.pollMs ?? 2000;
   const maxWait = opts.maxWaitSeconds ?? 45;
   const needKey = () => (client.hasKey ? null : fail("TIMESTAMPED_API_KEY is not set. Recording needs an API key; verify_receipt does not."));
+
+  /** POST /timestamp/batch for record_steps and record_run: the batch, or the tool result that says what went wrong. */
+  async function submit(tool: string, items: Record<string, unknown>[], method: string, key: string, observe = false, extra: Record<string, unknown> = {},
+    words = { retry: "with the same idempotency_key and the same steps", rejected: "Steps rejected", conflict: "" }): Promise<{ batch: any } | { problem: ReturnType<typeof fail> }> {
+    const withKey = { idempotency_key: key, ...extra };
+    let res: ApiResponse;
+    try {
+      res = await client.request("POST", "/timestamp/batch", {
+        // sent only when asked: a request without it is the same request it always was (also for a retry's fingerprint)
+        json: observe ? { items, method, observe_source: true } : { items, method },
+        headers: { "Idempotency-Key": key }, timeoutMs: CREATE_TIMEOUT_MS,
+      });
+    } catch (e) {
+      return { problem: fail(`Request failed (${(e as Error).message}). The steps may have been recorded anyway: call ${tool} again ` +
+        `${words.retry}; the server then returns the existing batch instead of recording twice.`, withKey) };
+    }
+    if (res.status === 404) {
+      return { problem: fail("Agent records are not available on this Timestamped server (POST /timestamp/batch returned 404; the feature may be switched off).", withKey) };
+    }
+    const problem = apiProblem(res, res.status === 429
+      ? { ...withKey, hint: "If the allowance and the credits are used up: get_credits shows the balance, buy_credits starts a purchase." }
+      : withKey);
+    if (problem) return { problem };
+    if (res.status === 409) return { problem: fail(`Conflict: ${detailOf(res)}${/Idempotency-Key/i.test(detailOf(res)) ? words.conflict : ""}`, withKey) };
+    if (res.status >= 400) return { problem: fail(`${words.rejected}: ${detailOf(res)}`, withKey) };
+
+    const b = res.body;
+    if (!b?.batch_id || !Array.isArray(b.records) || !b.records.length) return { problem: fail(`Unexpected response ${res.status}: ${JSON.stringify(b)}`, withKey) };
+    return { batch: b };
+  }
 
   // ---------------------------------------------------------------- record_steps
   server.registerTool(
@@ -85,30 +127,9 @@ export function registerRecordTools(server: McpServer, client: TimestampedClient
       }
       const key = idempotency_key ?? randomUUID();
       const withKey = { idempotency_key: key };
-
-      let res: ApiResponse;
-      try {
-        res = await client.request("POST", "/timestamp/batch", {
-          // sent only when asked: a request without it is the same request it always was (also for a retry's fingerprint)
-          json: observe_source === true ? { items, method, observe_source: true } : { items, method },
-          headers: { "Idempotency-Key": key }, timeoutMs: CREATE_TIMEOUT_MS,
-        });
-      } catch (e) {
-        return fail(`Request failed (${(e as Error).message}). The steps may have been recorded anyway: call record_steps again ` +
-          "with the same idempotency_key and the same steps; the server then returns the existing batch instead of recording twice.", withKey);
-      }
-      if (res.status === 404) {
-        return fail("Agent records are not available on this Timestamped server (POST /timestamp/batch returned 404; the feature may be switched off).", withKey);
-      }
-      const problem = apiProblem(res, res.status === 429
-        ? { ...withKey, hint: "If the allowance and the credits are used up: get_credits shows the balance, buy_credits starts a purchase." }
-        : withKey);
-      if (problem) return problem;
-      if (res.status === 409) return fail(`Conflict: ${detailOf(res)}`, withKey);
-      if (res.status >= 400) return fail(`Steps rejected: ${detailOf(res)}`, withKey);
-
-      const b = res.body;
-      if (!b?.batch_id || !Array.isArray(b.records) || !b.records.length) return fail(`Unexpected response ${res.status}: ${JSON.stringify(b)}`, withKey);
+      const sent = await submit("record_steps", items, method, key, observe_source === true);
+      if ("problem" in sent) return sent.problem;
+      const b = sent.batch;
       const records = b.records.map(recordView);
       return ok({
         ...summarize(records, { batch_id: b?.batch_id }),
@@ -116,6 +137,107 @@ export function registerRecordTools(server: McpServer, client: TimestampedClient
         records,
         note: "Keep every receipt with the data it records: it verifies offline (verify_receipt checks it locally; " +
           "timestamped_verify.py receipt checks it on-chain). receipt.record.file_hash is the SHA-256 that was recorded.",
+      });
+    },
+  );
+
+  // ---------------------------------------------------------------- record_run
+  server.registerTool(
+    "record_run",
+    {
+      title: "Record one agent run as a single receipt",
+      description:
+        "Record a whole piece of work (a run) as one agent record, at its end: what you were asked, which tools you called, what you answered. " +
+        "The tool writes a run document and one step document per tool call in the fixed form of proof-format section 10.17, hashes them locally, and records only the run document's SHA-256 " +
+        "(one record, in the stream you name). The input, the output, and each tool's arguments and result are hashed locally from their exact UTF-8 text and never sent; " +
+        "run_id and agent_id ARE sent as private metadata. The documents are returned (and saved when save_dir is given): keep them byte for byte, " +
+        "they are what the receipt is checked against (https://timestamped.io/verify/pack compares them with an evidence pack). " +
+        "What the receipt shows: this run document existed, unchanged, by the block time, at this place in the stream. What it does not show: that the document is true; " +
+        "the times and names in it are your own statements, and the steps are not recorded one by one (steps_recorded is false). To record each step when it happens, use the run_receipt helpers named in section 10.17. " +
+        "Returns immediately with the receipt (txid null at first; get_receipt, the returned next_step, fetches it again). " +
+        "Pass input, output, args and result as the exact text you will keep: a changed copy will not match its fingerprint later. " +
+        "To retry after a failed request, call again with the run_id, started and ended that the failed call returned (retry_with) and the same other arguments, save_dir included: the same run is never recorded twice.",
+      inputSchema: {
+        stream_id: z.string().regex(NAME, "1-64 characters of [A-Za-z0-9._:-], starting with a letter or digit").describe("The ordered stream (per account) this agent's runs go into, e.g. one per agent."),
+        run_id: z.string().regex(NAME, "1-64 characters of [A-Za-z0-9._:-], starting with a letter or digit").optional().describe("A name for this run, used once per stream. Generated when omitted."),
+        agent_id: z.string().max(200).optional().describe("The agent that did the run: a name its operator chose."),
+        model: z.string().max(200).optional().describe("The model used, as you know it, e.g. provider/model-name."),
+        input: z.string().optional().describe("What the run was asked: hashed locally, never sent."),
+        output: z.string().optional().describe("What the run answered: hashed locally, never sent."),
+        steps: z.array(z.object({
+          tool: z.string().min(1).max(200).describe("The tool's name."),
+          args: z.string().optional().describe("The tool's arguments as text: hashed locally, never sent."),
+          result: z.string().optional().describe("The tool's result as text: hashed locally, never sent."),
+          at: z.string().max(40).optional().describe("When the call was made, e.g. 2026-12-11T14:02:31Z."),
+        })).max(1000).default([]).describe("The tool calls of the run, in order."),
+        started: z.string().max(40).optional().describe("When the run started (UTC, like 2026-12-11T14:02:10Z). Default: now."),
+        ended: z.string().max(40).optional().describe("When the run ended. Default: now."),
+        outcome: z.string().min(1).max(200).default("completed").describe("How the run ended, e.g. completed or failed."),
+        cost: z.object({ amount: z.string().max(40), unit: z.string().max(20) }).optional().describe("What the run cost, as text, e.g. {amount: \"0.42\", unit: \"USD\"}."),
+        save_dir: z.string().optional().describe("A folder to create on the machine this server runs on (give an absolute path; it must not exist yet, except when retrying the same run): run.json and step-0001.json … are written there."),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    },
+    async ({ stream_id, run_id, agent_id, model, input, output, steps, started, ended, outcome, cost, save_dir }) => {
+      const noKey = needKey();
+      if (noKey) return noKey;
+      if (opts.remote && save_dir) return fail("This server is hosted and cannot write files: call again without save_dir and keep the returned documents yourself.");
+      const runId = run_id ?? `${utcNow().replace(/[-:]/g, "")}-${randomBytes(4).toString("hex")}`;
+      const end = ended ?? utcNow();
+      const start = started ?? end;
+      const stepDocuments = steps.map((s, i) => canonDocument({
+        format: "timestamped.io/run-step", version: "1.0", run_id: runId, n: i + 1, tool: s.tool,
+        // a tool called with nothing, or giving nothing back, is written as the JSON value null, as the helpers do
+        args_sha256: sha256Text(s.args ?? "null"), result_sha256: sha256Text(s.result ?? "null"), at: s.at ?? end,
+      }));
+      const run: Record<string, unknown> = {
+        format: "timestamped.io/run", version: "1.0", run_id: runId, started: start, ended: end,
+        steps: stepDocuments.map(sha256Text), steps_recorded: false, outcome,
+      };
+      if (agent_id !== undefined) run.agent_id = agent_id;
+      if (model !== undefined) run.model = model;
+      if (input !== undefined) run.input_sha256 = sha256Text(input);
+      if (output !== undefined) run.output_sha256 = sha256Text(output);
+      if (cost !== undefined) run.cost = { amount: cost.amount, unit: cost.unit };
+      const runDocument = canonDocument(run);
+      const documents = { run_document: runDocument, step_documents: stepDocuments };
+
+      let savedTo: string | null = null;
+      if (save_dir) { // before the request: the documents must not be lost if it fails
+        savedTo = resolve(save_dir);
+        try {
+          const files: [string, string][] = [["run.json", runDocument], ...stepDocuments.map((d, i): [string, string] => [`step-${String(i + 1).padStart(4, "0")}.json`, d])];
+          // An existing folder is taken only when it holds this very run (a retry); nothing in it is ever changed.
+          const retried = await mkdir(savedTo).then(() => false, async (e) => {
+            if ((e as NodeJS.ErrnoException).code !== "EEXIST" || await readFile(join(savedTo!, "run.json"), "utf8").catch(() => null) !== runDocument) throw e;
+            return true;
+          });
+          for (const [name, text] of files) {
+            await writeFile(join(savedTo, name), text, { flag: "wx" }).catch((e) => { if (!retried || (e as NodeJS.ErrnoException).code !== "EEXIST") throw e; });
+          }
+        } catch (e) {
+          return fail(`Could not save the documents: ${(e as Error).message}. save_dir must be a folder that does not exist yet, unless it already holds this same run.`);
+        }
+      }
+      const metadata: Record<string, unknown> = { action_type: "run", run_id: runId };
+      if (agent_id !== undefined) metadata.agent_id = agent_id;
+      const retry = { run_id: runId, started: start, ended: end };
+      // the key names the stream and the run, so the same run sent again is never a second record
+      const sent = await submit("record_run", [{ file_hash: sha256Text(runDocument), metadata, stream_id }], "merkle",
+        sha256Text(`run-receipt/${stream_id}/${runId}/run.json`), false, { retry_with: retry, ...documents, ...(savedTo ? { saved_to: savedTo } : {}) }, {
+          retry: "with run_id, started and ended from retry_with and the same other arguments",
+          rejected: "Run rejected",
+          conflict: ". record_run makes that key from stream_id and run_id: this run_id was already recorded in this stream with other content. " +
+            "To retry the same run, send exactly retry_with and the same other arguments; for another run, use a new run_id.",
+        });
+      if ("problem" in sent) return sent.problem;
+      const records = sent.batch.records.map(recordView);
+      return ok({
+        ...summarize(records, { batch_id: sent.batch.batch_id }),
+        batch_id: sent.batch.batch_id, run_id: runId, sha256: sha256Text(runDocument), record: records[0], ...documents,
+        ...(savedTo ? { saved_to: savedTo } : {}),
+        note: "Keep run_document and step_documents exactly as returned (their UTF-8 bytes are what was hashed), with the input, output and tool results they name. " +
+          "The receipt shows that the run document existed by the block time at this place in the stream; it does not show that the document is true.",
       });
     },
   );

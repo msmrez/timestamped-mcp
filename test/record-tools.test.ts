@@ -319,3 +319,92 @@ describe("reanchor_batch", () => {
     expect(calls).toHaveLength(0);
   });
 });
+
+describe("record_run", () => {
+  const vectors = JSON.parse(readFileSync(new URL("./fixtures/run_receipt_vectors.json", import.meta.url), "utf8"));
+  const args = {
+    stream_id: "agent-7-runs", run_id: "r1", agent_id: "agent-7", model: "provider/model", input: "the question", output: "the answer — ✓",
+    steps: [{ tool: "search", args: '{"q":"x"}', result: "secret page text", at: "2026-12-11T14:02:31Z" }, { tool: "noop" }],
+    started: "2026-12-11T14:02:10Z", ended: "2026-12-11T14:03:55Z", cost: { amount: "0.42", unit: "USD" },
+  };
+
+  it("writes documents exactly as the shared vectors of the helpers say", async () => {
+    const { canonDocument } = await import("../src/record-tools.js");
+    for (const v of vectors.documents) expect(canonDocument(v.document)).toBe(v.canon);
+  });
+
+  it("records only the run document's hash, in the stream, and returns the documents it hashed", async () => {
+    const { call, calls } = await connect(() => ({ status: 202, body: batchView(["pending"]) }));
+    const { isError, data } = await call("record_run", args);
+    expect(isError).toBe(false);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].body).toEqual({ method: "merkle", items: [{ file_hash: sha(data.run_document), stream_id: "agent-7-runs",
+      metadata: { action_type: "run", run_id: "r1", agent_id: "agent-7" } }] });
+    expect(JSON.stringify(calls[0].body)).not.toContain("secret");
+    const run = JSON.parse(data.run_document);
+    expect(run).toMatchObject({ format: "timestamped.io/run", version: "1.0", run_id: "r1", steps_recorded: false, outcome: "completed",
+      input_sha256: sha("the question"), output_sha256: sha("the answer — ✓"), cost: { amount: "0.42", unit: "USD" } });
+    expect(run.steps).toEqual(data.step_documents.map((d: string) => sha(d)));
+    expect(JSON.parse(data.step_documents[0])).toEqual({ format: "timestamped.io/run-step", version: "1.0", run_id: "r1", n: 1, tool: "search",
+      args_sha256: sha('{"q":"x"}'), result_sha256: sha("secret page text"), at: "2026-12-11T14:02:31Z" });
+    expect(JSON.parse(data.step_documents[1])).toMatchObject({ n: 2, args_sha256: sha("null"), at: "2026-12-11T14:03:55Z" });
+    expect(data.sha256).toBe(sha(data.run_document));
+    expect(data.next_step).toEqual({ tool: "get_receipt", arguments: { batch_id: BATCH } });
+  });
+
+  it("sends the same run again as the same request, so a retry records nothing new", async () => {
+    const { call, calls } = await connect(() => ({ status: 202, body: batchView(["pending"]) }));
+    await call("record_run", args);
+    await call("record_run", args);
+    await call("record_run", { ...args, stream_id: "another-log" });
+    expect(calls[1].body).toEqual(calls[0].body);
+    expect(calls[1].headers["Idempotency-Key"]).toBe(calls[0].headers["Idempotency-Key"]);
+    expect(calls[2].headers["Idempotency-Key"]).not.toBe(calls[0].headers["Idempotency-Key"]);
+  });
+
+  it("hands back the documents and what to retry with when the request fails", async () => {
+    const { call } = await connect(() => ({ status: 500, body: { detail: "boom" } }));
+    const { isError, data } = await call("record_run", { stream_id: "s", steps: [{ tool: "t" }] });
+    expect(isError).toBe(true);
+    expect(data.retry_with).toMatchObject({ run_id: expect.any(String), started: expect.any(String), ended: expect.any(String) });
+    expect(JSON.parse(data.run_document).run_id).toBe(data.retry_with.run_id);
+    expect(data.step_documents).toHaveLength(1);
+  });
+
+  it("saves the documents before the request, never into an existing folder, and not when hosted", async () => {
+    const dir = join(mkdtempSync(join(tmpdir(), "run-")), "r1");
+    const down = await connect(() => ({ status: 500, body: { detail: "boom" } }));
+    const failed = await down.call("record_run", { ...args, save_dir: dir });
+    expect(failed.isError).toBe(true);
+    expect(readFileSync(join(dir, "run.json"), "utf8")).toBe(failed.data.run_document);
+    expect(readFileSync(join(dir, "step-0002.json"), "utf8")).toBe(failed.data.step_documents[1]);
+    // a retry of the same run takes the folder it made; another run never does
+    const again = await connect(() => ({ status: 202, body: batchView(["pending"]) }));
+    expect((await again.call("record_run", { ...args, save_dir: dir })).isError).toBe(false);
+    expect(again.calls[0].body).toEqual(down.calls[0].body);
+    expect((await again.call("record_run", { ...args, output: "another answer", save_dir: dir })).isError).toBe(true);
+    expect(again.calls).toHaveLength(1);
+    expect(readFileSync(join(dir, "run.json"), "utf8")).toBe(failed.data.run_document);
+    const hosted = await connect(() => ({ status: 202, body: batchView(["pending"]) }), { remote: true });
+    expect((await hosted.call("record_run", { ...args, save_dir: dir + "x" })).isError).toBe(true);
+    expect(hosted.calls).toHaveLength(0);
+  });
+
+  it("explains a run id that was already used, and names its own arguments in the retry advice", async () => {
+    const used = await connect(() => ({ status: 409, body: { detail: "this Idempotency-Key was used for a different request" } }));
+    const conflict = await used.call("record_run", { stream_id: "s", run_id: "r1" });
+    expect(conflict.data.error).toContain("this run_id was already recorded in this stream");
+    const down = await connect(() => { throw new Error("offline"); });
+    const lost = await down.call("record_run", { stream_id: "s" });
+    expect(lost.data.error).toContain("retry_with");
+    expect(lost.data.error).not.toContain("idempotency_key");
+  });
+
+  it("refuses a run id that is not a plain name, and needs a key", async () => {
+    const { call, calls } = await connect(() => ({ status: 202, body: batchView(["pending"]) }));
+    expect((await call("record_run", { stream_id: "s", run_id: "../x" })).isError).toBe(true);
+    expect(calls).toHaveLength(0);
+    const noKey = await connect(() => ({ status: 202, body: batchView(["pending"]) }), { apiKey: null });
+    expect((await noKey.call("record_run", { stream_id: "s" })).isError).toBe(true);
+  });
+});

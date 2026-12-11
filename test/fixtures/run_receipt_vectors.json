@@ -1,0 +1,82 @@
+{
+ "note": "Shared by the Python and Node helpers and the site's check. canon is the document's bytes as text; sha256 is of those bytes in UTF-8. Fingerprints of text and of nothing (written as null) are shared; other values are written by each helper in its own way.",
+ "documents": [
+  {
+   "document": {
+    "format": "timestamped.io/run-step",
+    "version": "1.0",
+    "run_id": "r1",
+    "n": 1,
+    "tool": "crm.lookup",
+    "args_sha256": "c5a4f09707a2ead33a647d81dd48529f45e7035d4f06ae7e31eddb50fafa013a",
+    "result_sha256": "a9647ae77c00f19a14964fbab1d422039a061fcbd38ba2fd72837bc947d25516",
+    "at": "2026-12-11T14:02:31Z"
+   },
+   "canon": "{\"args_sha256\":\"c5a4f09707a2ead33a647d81dd48529f45e7035d4f06ae7e31eddb50fafa013a\",\"at\":\"2026-12-11T14:02:31Z\",\"format\":\"timestamped.io/run-step\",\"n\":1,\"result_sha256\":\"a9647ae77c00f19a14964fbab1d422039a061fcbd38ba2fd72837bc947d25516\",\"run_id\":\"r1\",\"tool\":\"crm.lookup\",\"version\":\"1.0\"}",
+   "sha256": "793837dc50c6a9d654ba7e73fe2233cb33fa4d0d3b1da91a75860339b0a536bb"
+  },
+  {
+   "document": {
+    "format": "timestamped.io/run-step",
+    "version": "1.0",
+    "run_id": "r1",
+    "n": 2,
+    "tool": "tab\there \"quoted\" \\ back / slash \u0001  é 日本 😀",
+    "args_sha256": "06eb7d6a69ee19e5fbdf749018d3d2abfa04bcbd1365db312eb86dc7169389b8",
+    "result_sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+    "at": "2026-12-11T14:02:40Z"
+   },
+   "canon": "{\"args_sha256\":\"06eb7d6a69ee19e5fbdf749018d3d2abfa04bcbd1365db312eb86dc7169389b8\",\"at\":\"2026-12-11T14:02:40Z\",\"format\":\"timestamped.io/run-step\",\"n\":2,\"result_sha256\":\"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b\",\"run_id\":\"r1\",\"tool\":\"tab\\there \\\"quoted\\\" \\\\ back / slash \\u0001  é 日本 😀\",\"version\":\"1.0\"}",
+   "sha256": "1e701aabaf24bd270e7a58ab4fe9c383f6fd941cd4cfb2518bb563a0ad029713"
+  },
+  {
+   "document": {
+    "format": "timestamped.io/run",
+    "version": "1.0",
+    "run_id": "r1",
+    "started": "2026-12-11T14:02:10Z",
+    "ended": "2026-12-11T14:03:55Z",
+    "steps": [
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    ],
+    "steps_recorded": true,
+    "outcome": "completed",
+    "agent_id": "contract-reviewer",
+    "model": "provider/model",
+    "input_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "output_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "cost": {
+     "amount": "0.42",
+     "unit": "USD"
+    }
+   },
+   "canon": "{\"agent_id\":\"contract-reviewer\",\"cost\":{\"amount\":\"0.42\",\"unit\":\"USD\"},\"ended\":\"2026-12-11T14:03:55Z\",\"format\":\"timestamped.io/run\",\"input_sha256\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"model\":\"provider/model\",\"outcome\":\"completed\",\"output_sha256\":\"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\",\"run_id\":\"r1\",\"started\":\"2026-12-11T14:02:10Z\",\"steps\":[\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"],\"steps_recorded\":true,\"version\":\"1.0\"}",
+   "sha256": "9f82a2682a17b4e113ae63e55b9ab4f56a7452d87e99b15bc07acf06e970d90e"
+  },
+  {
+   "document": {
+    "format": "timestamped.io/run",
+    "version": "1.0",
+    "run_id": "r2",
+    "started": "2026-12-11T14:02:10Z",
+    "ended": "2026-12-11T14:03:55Z",
+    "steps": [],
+    "steps_recorded": false,
+    "outcome": "failed"
+   },
+   "canon": "{\"ended\":\"2026-12-11T14:03:55Z\",\"format\":\"timestamped.io/run\",\"outcome\":\"failed\",\"run_id\":\"r2\",\"started\":\"2026-12-11T14:02:10Z\",\"steps\":[],\"steps_recorded\":false,\"version\":\"1.0\"}",
+   "sha256": "1f8ba448f09f36a5967b55862dd014879e29ea44fa70f415a474fb29b37d75cf"
+  }
+ ],
+ "fingerprints": [
+  {
+   "text": "résultat ✓",
+   "sha256": "a9647ae77c00f19a14964fbab1d422039a061fcbd38ba2fd72837bc947d25516"
+  },
+  {
+   "json": null,
+   "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
+  }
+ ]
+}

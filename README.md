@@ -5,7 +5,7 @@ An MCP server that gives AI agents **independent, verifiable receipts** for what
 When an agent reads a page, accepts a quote or produces a document, the record usually ends up in logs that the operator controls and can edit. This server lets the agent anchor that record with [Timestamped.io](https://timestamped.io) as a public blockchain transaction. The operator can't quietly edit or backdate a transaction after the fact, and anyone can check it on the public chain.
 
 What it does:
-- **Record agent steps** (`record_steps`, `get_receipt`, `reanchor_batch`, `verify_receipt`): log each thing the agent saw, did or agreed to, with private metadata and an ordered stream, and keep a receipt per step that verifies offline.
+- **Record agent steps** (`record_steps`, `record_run`, `get_receipt`, `reanchor_batch`, `verify_receipt`): log each thing the agent saw, did or agreed to, with private metadata and an ordered stream, and keep a receipt per step that verifies offline.
 - **Stamp single items** (`stamp_hash`, `stamp_url`, `check_url_changed`, `verify_stamp`, `get_proof`): timestamp one file, hash or web page.
 - **Hand over evidence** (`get_evidence_pack`, `get_proof` with `format`): a whole stream as one file that checks offline, or a proof as a BUMP or BEEF for a BSV wallet.
 - **Pay for itself** (`get_credits`, `buy_credits`, `get_invoice`): read the credit balance and buy more with BSV, BCH, BTC or LTC.
@@ -15,6 +15,7 @@ What it does:
 | Tool | Use it to | Needs API key |
 |---|---|---|
 | `record_steps` | Record one or more agent steps (a SHA-256, or text/JSON content hashed locally), each with optional private metadata and a stream position. Returns one receipt per step. With `observe_source: true` the service also states, under its signature, the public address the request came from (its own statement; the address is stored). | yes |
+| `record_run` | Record one whole agent run as a single record, at its end. Writes a run document and one step document per tool call in the form of [proof-format section 10.17](https://timestamped.io/verifier/proof-format.md), hashes them locally and records the run document's SHA-256 in a stream. Returns the documents (keep them: the receipt is checked against them) and the receipt. It shows that the run document existed by the block time; it does not show that the document is true. | yes |
 | `get_receipt` | Fetch the receipts of a batch (`batch_id`) or one record (`record_id`), with the txid once broadcast. Also resumes a `pending` result. | yes |
 | `reanchor_batch` | Broadcast the failed anchors of a batch again (`batch_id`). The records and their place in a stream stay the same. It is paid for again, like a new batch. | yes |
 | `get_evidence_pack` | Fetch a stream (`stream_id`) as one evidence pack: receipts, signed checkpoint, public key and the block evidence of every mined anchor. Saves it to `file_path`, or returns a small pack inline. | yes |

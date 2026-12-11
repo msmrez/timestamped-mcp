@@ -5,10 +5,10 @@ import { describe, expect, it } from "vitest";
 import { BASE, H, TX, connect } from "./helpers.js";
 
 describe("server", () => {
-  it("lists the thirteen tools with descriptions and annotations", async () => {
+  it("lists the fourteen tools with descriptions and annotations", async () => {
     const { client } = await connect(() => undefined);
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name).sort()).toEqual(["buy_credits", "check_url_changed", "get_credits", "get_evidence_pack", "get_invoice", "get_proof", "get_receipt", "reanchor_batch", "record_steps", "stamp_hash", "stamp_url", "verify_receipt", "verify_stamp"]);
+    expect(tools.map((t) => t.name).sort()).toEqual(["buy_credits", "check_url_changed", "get_credits", "get_evidence_pack", "get_invoice", "get_proof", "get_receipt", "reanchor_batch", "record_run", "record_steps", "stamp_hash", "stamp_url", "verify_receipt", "verify_stamp"]);
     for (const t of tools) expect(t.description!.length).toBeGreaterThan(100);
     expect(tools.find((t) => t.name === "verify_stamp")!.annotations?.readOnlyHint).toBe(true);
   });

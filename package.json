@@ -1,6 +1,6 @@
 {
   "name": "timestamped-mcp",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "mcpName": "io.github.msmrez/timestamped-mcp",
   "description": "MCP server for Timestamped.io: independent, verifiable receipts for what an AI agent saw, did and agreed to.",
   "main": "dist/server.js",
